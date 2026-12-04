@@ -15,7 +15,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  #  Windows: ядро и десктоп. Это основная сборка — если она красная, релиза нет.
+  #  Windows: ядро и десктоп. Основная сборка — если она красная, релиза нет.
   # ---------------------------------------------------------------------------
   windows:
     name: Windows (core + desktop)
@@ -35,40 +35,31 @@ jobs:
       - name: Build (warnings as errors)
         run: dotnet build MMMM.slnx -c Release --no-restore -warnaserror -v minimal
 
-      # Иконки генерируются из SVG. В CI Edge есть, поэтому это должно работать;
-      # если нет — сборка продолжится, но артефакт будет без иконки.
+      # Иконки рисуются кодом (GDI+), браузер не нужен — работает в CI всегда.
       - name: Generate icons
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1
-        continue-on-error: true
 
       - name: Selftest
         run: |
-          $exe = "bin\MMMM.Desktop\net10.0-windows\MMMM.exe"
-          if (-not (Test-Path $exe)) { throw "exe not produced" }
-          & $exe --selftest
+          # Путь не хардкодим: он зависит от TFM и конфигурации и уже один раз
+          # разошёлся (workflow ждал net10.0-windows, а сборка даёт
+          # net10.0-windows10.0.17763.0\Release). Ищем файл.
+          $exe = Get-ChildItem -Path "bin\MMMM.Desktop" -Recurse -Filter "MMMM.exe" |
+                 Where-Object { $_.FullName -notmatch '\\win-x64\\' } |
+                 Select-Object -First 1
+
+          if (-not $exe) { throw "MMMM.exe not produced" }
+          Write-Host "exe: $($exe.FullName)"
+
+          & $exe.FullName --selftest
           if ($LASTEXITCODE -ne 0) { throw "selftest failed with $LASTEXITCODE" }
         shell: pwsh
 
-      # Проверки контракта и кодировок. Отдельным шагом после сборки, чтобы
-      # в логе было видно, что именно упало.
       - name: Contract and encoding checks
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1 -SkipBuild
 
-      - name: Publish self-contained
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File publish.cmd
-
-      - name: Upload artifact
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
-        with:
-          name: mmmm-windows-${{ github.ref_name }}
-          path: publish/
-          retention-days: 30
-
   # ---------------------------------------------------------------------------
   #  Android: отдельная работа, потому что нужен SDK и JDK.
-  #  Не блокирует Windows-релиз, но красный статус виден.
   # ---------------------------------------------------------------------------
   android:
     name: Android (APK)
@@ -93,22 +84,31 @@ jobs:
 
       - name: Generate icons
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1
-        continue-on-error: true
+
+      - name: Scale Android mipmaps
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/android-icons.ps1
 
       - name: Build APK
-        run: |
-          dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
+        run: dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
         shell: pwsh
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
+          # Путь идёт через bin\, а не через src\...\bin: в Directory.Build.props
+          # задан BaseOutputPath, и MSBuild кладёт результат в bin\<проект>\.
+          # Старый путь молча давал пустой артефакт.
           name: mmmm-android
-          path: src/MMMM.Android/bin/Release/net10.0-android/*-Signed.apk
+          path: bin/MMMM.Android/Release/**/*-Signed.apk
+          if-no-files-found: error
           retention-days: 30
 
   # ---------------------------------------------------------------------------
-  #  Release: собирает то, что уже проверено, и прикладывает к тегу.
+  #  Release: собирает оба артефакта и прикладывает к тегу.
+  #
+  #  Самодостаточная работа: не полагается на артефакты других job'ов, чтобы
+  #  релиз не зависел от порядка и от того, успел ли Android-джоб к моменту
+  #  старта. Цена — сборка дважды, зато релиз всегда полный.
   # ---------------------------------------------------------------------------
   release:
     name: Release
@@ -127,12 +127,35 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'microsoft'
+          java-version: '21'
+
+      - name: Install Android workload
+        run: dotnet workload install android
+
+      - name: Icons
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/android-icons.ps1
+
       # Версия берётся из тега, а не из csproj: иначе exe рапортует старую
       # версию, и самообновление предлагает то, что уже стоит.
-      - name: Publish
+      - name: Publish Windows
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $tag     = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+
+          # FileVersion обязан быть числовым: "0.1.1-alpha" там недопустим.
+          # Берём только цифры и точки до первого дефиса.
+          $numeric = ($version -split '-')[0]
+          if ($numeric -notmatch '^\d+(\.\d+){1,3}$') { $numeric = "0.1.1" }
+
+          Write-Host "tag=$tag version=$version numeric=$numeric"
+
           dotnet publish src/MMMM.Desktop/MMMM.Desktop.csproj -c Release -r win-x64 `
             --self-contained true `
             -p:PublishSingleFile=true `
@@ -140,21 +163,43 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=none `
             -p:Version=$version `
-            -p:FileVersion=$version `
+            -p:FileVersion=$numeric.0 `
             -o publish -v minimal
+
+      - name: Build Android
+        run: dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
+        shell: pwsh
 
       - name: Package
         shell: pwsh
         run: |
-          if (Test-Path assets/icon/mmmm.ico) { Copy-Item assets/icon/mmmm.ico publish/ }
+          $tag = "${{ github.ref_name }}"
+
+          # Windows: папка целиком, плюс README и лицензия.
+          Copy-Item assets/icon/mmmm.ico publish/ -ErrorAction SilentlyContinue
           Copy-Item README.md publish/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE publish/ -ErrorAction SilentlyContinue
-          Compress-Archive -Path publish/* -DestinationPath "MMMM-${{ github.ref_name }}-win-x64.zip"
+          Copy-Item docs/ALPHA-TESTING.md publish/README-ALPHA.md -ErrorAction SilentlyContinue
+          Compress-Archive -Path publish/* -DestinationPath "MMMM-$tag-win-x64.zip"
+
+          # Android: один подписанный APK с понятным именем.
+          $apk = Get-ChildItem -Path bin/MMMM.Android -Recurse -Filter "*-Signed.apk" |
+                 Select-Object -First 1
+
+          if (-not $apk) { throw "APK not produced" }
+          Write-Host "apk: $($apk.FullName)"
+
+          Copy-Item $apk.FullName "MMMM-$tag-android.apk"
+
+          Get-ChildItem "MMMM-$tag-*" | ForEach-Object { Write-Host "release file: $($_.Name)" }
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             MMMM-${{ github.ref_name }}-win-x64.zip
+            MMMM-${{ github.ref_name }}-android.apk
           generate_release_notes: true
-          draft: true
+          # alpha — это pre-release, и это должно быть видно на странице релиза.
+          prerelease: true
+          draft: false
