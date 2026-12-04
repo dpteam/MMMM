@@ -69,6 +69,20 @@ namespace MMMM.Desktop
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                bool smoke = args != null && Array.IndexOf(args, "--smoke") >= 0;
+
+                if (smoke)
+                {
+                    try
+                    {
+                        Console.OutputEncoding = System.Text.Encoding.UTF8;
+                    }
+                    catch (Exception)
+                    {
+                        // Нет консоли — не повод падать.
+                    }
+                }
+
                 var host = new WindowsHost();
                 AppServices services;
 
@@ -79,6 +93,13 @@ namespace MMMM.Desktop
                 catch (Exception ex)
                 {
                     Log.Error("APP", "инициализация: " + ex.Message);
+
+                    if (smoke)
+                    {
+                        Console.WriteLine("smoke: инициализация не удалась: " + ex.Message);
+                        return 1;
+                    }
+
                     MessageBox.Show(
                         "Не удалось запустить MMMM:\r\n\r\n" + ex.Message,
                         "MMMM", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -97,10 +118,14 @@ namespace MMMM.Desktop
                     Log.Error("APP", "сервер медиа: " + ex.Message);
                 }
 
-                Application.Run(new MainForm(services));
+                var form = new MainForm(services);
+                form.SmokeMode = smoke;
+
+                Application.Run(form);
 
                 Log.Info("APP", "остановлен");
-                return 0;
+
+                return smoke ? form.SmokeExitCode : 0;
             }
         }
 

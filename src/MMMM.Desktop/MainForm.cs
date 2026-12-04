@@ -93,9 +93,18 @@ namespace MMMM.Desktop
 
             CoreWebView2 core = _view.CoreWebView2;
 
-            // Без этого нельзя отдать локальный UI по https://mmmm.local/.
-            core.SetVirtualHostNameToFolderMapping(
-                WebAssets.Host, AppPaths.Root, CoreWebView2HostResourceAccessKind.Deny);
+            // ВАЖНО: SetVirtualHostNameToFolderMapping здесь НЕ вызывается.
+            //
+            // Он перехватывает запросы к https://mmmm.local/ РАНЬШЕ события
+            // WebResourceRequested и пытается отдать их из указанной папки.
+            // Папка (AppPaths.Root) не содержит index.html — UI вшит в exe
+            // ресурсами. Итог: WebView2 отдаёт 404, и пользователь видит
+            // страницу Edge «File not found / ERR_FILE_NOT_FOUND» вместо
+            // приложения. Именно это и было в собранном пакете.
+            //
+            // Правильный путь — только перехват: фильтр + WebResourceRequested
+            // ниже. Так запрос доходит до нашего обработчика, и он отдаёт
+            // байты из EmbeddedResource.
 
             core.AddWebResourceRequestedFilter(
                 "https://" + WebAssets.Host + "/*", CoreWebView2WebResourceContext.All);
@@ -116,7 +125,104 @@ namespace MMMM.Desktop
 
             _bridge = new WebViewBridge(_view, _services.Dispatcher);
 
+            // --smoke: открыть окно, дождаться загрузки и проверить, что UI
+            // реально отрисовался. Это единственный способ поймать класс
+            // ошибок вида «ресурсы в exe есть, а WebView их не получил»:
+            // --selftest проверяет только наличие ресурсов и не открывает окно.
+            if (SmokeMode)
+            {
+                AttachSmokeProbe(core);
+            }
+
             core.Navigate(WebAssets.RootUrl);
+        }
+
+        /// <summary>
+        /// Режим самопроверки окна: `MMMM.exe --smoke`.
+        ///
+        /// Проверяет то, чего не видит `--selftest`: что WebView2 получил
+        /// index.html, что скрипты выполнились и что мост на месте. Ровно
+        /// этот сценарий был сломан, когда виртуальный хост отдавал 404 —
+        /// и всплыл только у человека на другом компьютере.
+        ///
+        /// Код возврата: 0 — UI загрузился, 1 — нет. Результат пишется в
+        /// stdout, чтобы CI показал причину.
+        /// </summary>
+        /// <summary>
+        /// Режим самопроверки окна. Поле, а не свойство: WinForms-анализатор
+        /// (WFO1000) требует от публичных свойств настройки сериализации для
+        /// дизайнера, а нам это не нужно — значение ставится из Program.
+        /// </summary>
+        public bool SmokeMode;
+
+        private void AttachSmokeProbe(CoreWebView2 core)
+        {
+            core.NavigationCompleted += async (sender, args) =>
+            {
+                try
+                {
+                    if (!args.IsSuccess)
+                    {
+                        Console.WriteLine("smoke: навигация не удалась: " + args.WebErrorStatus);
+                        FinishSmoke(1);
+                        return;
+                    }
+
+                    // Проверяем не «страница открылась», а «наш UI работает»:
+                    // есть корневой контейнер, загрузился i18n и жив мост.
+                    string result = await core.ExecuteScriptAsync(
+                        "(function(){try{return JSON.stringify({" +
+                        "app: !!document.querySelector('.app')," +
+                        "title: document.title," +
+                        "i18n: !!(window.AppState)," +
+                        "bridge: !!(window.bridge || window.MMMM || (window.chrome && window.chrome.webview))" +
+                        "});}catch(e){return JSON.stringify({error:String(e)});}})();").ConfigureAwait(true);
+
+                    // ExecuteScriptAsync возвращает не сам результат, а JSON-строку,
+                    // внутри которой лежит наш JSON. То есть приходит
+                    // "{\"app\":true,...}" — с экранированными кавычками.
+                    // Поэтому сначала снимаем внешний слой, потом разбираем внутренний.
+                    string inner = result;
+                    try
+                    {
+                        inner = System.Text.Json.JsonSerializer.Deserialize<string>(result) ?? result;
+                    }
+                    catch (System.Text.Json.JsonException)
+                    {
+                        // Не строка — проверяем как есть.
+                    }
+
+                    Console.WriteLine("smoke: " + inner);
+
+                    bool ok = inner.Contains("\"app\":true")
+                        && inner.Contains("\"i18n\":true")
+                        && inner.Contains("\"bridge\":true");
+
+                    FinishSmoke(ok ? 0 : 1);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("smoke: ошибка проверки: " + ex.Message);
+                    FinishSmoke(1);
+                }
+            };
+        }
+
+        private void FinishSmoke(int code)
+        {
+            Console.WriteLine(code == 0 ? "smoke: OK" : "smoke: FAILED");
+            _smokeExit = code;
+
+            // Закрываем окно, чтобы приложение завершилось само.
+            BeginInvoke(new Action(Close));
+        }
+
+        private int _smokeExit = 1;
+
+        /// <summary>Код возврата режима --smoke. Читается после закрытия окна.</summary>
+        public int SmokeExitCode
+        {
+            get { return _smokeExit; }
         }
 
         private void OnWebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
