@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="MMMM — My Mir Mail Music">
+  <title>MMMM — My Mir Mail Music</title>
+  <!--
+    Баннер для README, 4:1. Единственный файл с вшитым тёмным фоном: в README
+    он лежит на белом полотне GitHub и без подложки выглядел бы обрезанным.
+    Знак и слово — та же геометрия, что в logo.svg и logo-wordmark.svg;
+    справа приглушённый спектр, чтобы баннер читался как «музыка» ещё до
+    строки описания.
+  -->
+  <defs>
+    <linearGradient id="mmmmBannerBg" x1="0" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0e1116"/>
+      <stop offset="1" stop-color="#131824"/>
+    </linearGradient>
+    <radialGradient id="mmmmBannerGlowA" cx="240" cy="150" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cff" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mmmmBannerGlowB" cx="1040" cy="270" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4f8cff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#4f8cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mmmmBannerMark" x1="64" y1="96" x2="448" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#906cff"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <linearGradient id="mmmmBannerMarkCross" x1="110" y1="140" x2="402" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b892ff"/>
+      <stop offset="1" stop-color="#6c9bff"/>
+    </linearGradient>
+    <linearGradient id="mmmmBannerText" x1="320" y1="0" x2="580" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c9bcff"/>
+      <stop offset="0.5" stop-color="#8b8dff"/>
+      <stop offset="1" stop-color="#5f9dff"/>
+    </linearGradient>
+    <linearGradient id="mmmmBannerRule" x1="320" y1="0" x2="660" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#4f8cff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mmmmBannerWave" x1="760" y1="0" x2="1180" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cff" stop-opacity="0.5"/>
+      <stop offset="0.6" stop-color="#5f8bff" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#4f8cff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mmmmBannerFade" x1="0" y1="0" x2="0" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="mmmmBannerBlur" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <clipPath id="mmmmBannerClip">
+      <rect width="1280" height="320" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#mmmmBannerClip)">
+    <rect width="1280" height="320" fill="url(#mmmmBannerBg)"/>
+    <rect width="1280" height="320" fill="url(#mmmmBannerGlowA)"/>
+    <rect width="1280" height="320" fill="url(#mmmmBannerGlowB)"/>
+    <rect width="1280" height="150" fill="url(#mmmmBannerFade)"/>
+
+    <!-- Приглушённый спектр справа: высоты «пляшут», правый край уходит в ноль. -->
+    <g fill="url(#mmmmBannerWave)">
+      <rect x="770"  y="150" width="14" height="60"  rx="7"/>
+      <rect x="796"  y="128" width="14" height="104" rx="7"/>
+      <rect x="822"  y="104" width="14" height="152" rx="7"/>
+      <rect x="848"  y="136" width="14" height="88"  rx="7"/>
+      <rect x="874"  y="86"  width="14" height="188" rx="7"/>
+      <rect x="900"  y="116" width="14" height="128" rx="7"/>
+      <rect x="926"  y="150" width="14" height="60"  rx="7"/>
+      <rect x="952"  y="98"  width="14" height="164" rx="7"/>
+      <rect x="978"  y="132" width="14" height="96"  rx="7"/>
+      <rect x="1004" y="110" width="14" height="140" rx="7"/>
+      <rect x="1030" y="144" width="14" height="72"  rx="7"/>
+      <rect x="1056" y="122" width="14" height="116" rx="7"/>
+      <rect x="1082" y="156" width="14" height="48"  rx="7"/>
+      <rect x="1108" y="136" width="14" height="88"  rx="7"/>
+      <rect x="1134" y="162" width="14" height="36"  rx="7"/>
+    </g>
+
+    <!-- Знак: 0.5 от logo.svg, по вертикальному центру. -->
+    <g transform="translate(44,32) scale(0.5)">
+      <g filter="url(#mmmmBannerBlur)" opacity="0.5">
+        <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmBannerMark)"/>
+        <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmBannerMarkCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmBannerMark)"/>
+      </g>
+      <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmBannerMark)"/>
+      <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmBannerMarkCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmBannerMark)"/>
+    </g>
+
+    <!-- Слово «MMMM»: шаг 68, буква 56x56, тот же приём ножки + V. -->
+    <g fill="url(#mmmmBannerText)" stroke="url(#mmmmBannerText)">
+      <g transform="translate(320,132) scale(0.72)">
+        <rect x="0" y="0" width="22" height="78" rx="11" stroke="none"/>
+        <path d="M11,12.5 L39,50 L67,12.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="56" y="0" width="22" height="78" rx="11" stroke="none"/>
+      </g>
+      <g transform="translate(388,132) scale(0.72)">
+        <rect x="0" y="0" width="22" height="78" rx="11" stroke="none"/>
+        <path d="M11,12.5 L39,50 L67,12.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="56" y="0" width="22" height="78" rx="11" stroke="none"/>
+      </g>
+      <g transform="translate(456,132) scale(0.72)">
+        <rect x="0" y="0" width="22" height="78" rx="11" stroke="none"/>
+        <path d="M11,12.5 L39,50 L67,12.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="56" y="0" width="22" height="78" rx="11" stroke="none"/>
+      </g>
+      <g transform="translate(524,132) scale(0.72)">
+        <rect x="0" y="0" width="22" height="78" rx="11" stroke="none"/>
+        <path d="M11,12.5 L39,50 L67,12.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="56" y="0" width="22" height="78" rx="11" stroke="none"/>
+      </g>
+    </g>
+
+    <!-- Тонкая линейка под словом: задаёт «подпись», не добавляя текста. -->
+    <rect x="320" y="212" width="340" height="2" rx="1" fill="url(#mmmmBannerRule)"/>
+  </g>
+
+  <rect width="1280" height="320" rx="24" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
+</svg>

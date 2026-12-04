@@ -1,0 +1,88 @@
+root = true
+
+# ============================================================================
+#  MMMM — стиль кода
+#
+#  Единые правила для C#, JSON, JS и разметки. Без этого «таб или пробел»
+#  решается каждым редактором отдельно, и диффы превращаются в войну
+#  пробелов вместо изменений по существу.
+# ============================================================================
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+# Windows-скрипты: cmd.exe требует CRLF, иначе ломается разбор if/else
+[*.{cmd,bat}]
+end_of_line = crlf
+charset = utf-8
+
+# PowerShell 5.1 читает -File без BOM как ANSI и падает на кириллице
+[*.ps1]
+end_of_line = crlf
+charset = utf-8-bom
+indent_size = 4
+
+[*.{json,yml,yaml,md,html,css,js,svg}]
+indent_size = 2
+
+[*.cs]
+indent_size = 4
+
+# --- C# ---------------------------------------------------------------------
+
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_indent_case_contents = true
+csharp_space_after_cast = false
+
+# using'и выписаны явно: проект живёт без ImplicitUsings, и «откуда взялся
+# этот тип» должно быть видно по шапке файла.
+dotnet_diagnostic.IDE0005.severity = suggestion
+
+# Публичные DTO — поля, а не свойства: сериализуются одинаково, а лишняя
+# церемония с { get; set; } ничего не добавляет.
+dotnet_naming_rule.public_fields_are_pascal.severity = suggestion
+dotnet_naming_rule.public_fields_are_pascal.symbols = public_fields
+dotnet_naming_rule.public_fields_are_pascal.style = pascal_case
+dotnet_naming_symbols.public_fields.applicable_kinds = field
+dotnet_naming_symbols.public_fields.applicable_accessibilities = public
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+
+# Приватные поля — _camelCase: сразу видно, что это поле, а не параметр.
+dotnet_naming_rule.private_fields_underscore.severity = suggestion
+dotnet_naming_rule.private_fields_underscore.symbols = private_fields
+dotnet_naming_rule.private_fields_underscore.style = underscore_camel
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+dotnet_naming_style.underscore_camel.capitalization = camel_case
+dotnet_naming_style.underscore_camel.required_prefix = _
+
+# --- анализаторы ------------------------------------------------------------
+
+dotnet_analyzer_diagnostic.category-Style.severity = suggestion
+dotnet_analyzer_diagnostic.category-Reliability.severity = warning
+dotnet_analyzer_diagnostic.category-Security.severity = warning
+
+# Логи — только через Log.*, поэтому CA1848 (LoggerMessage) неактуален
+dotnet_diagnostic.CA1848.severity = none
+# ConfigureAwait в приложении с одним UI-потоком не нужен везде
+dotnet_diagnostic.CA2007.severity = none
+# Ловим Exception осознанно: мост обязан ответить даже при неизвестной ошибке
+dotnet_diagnostic.CA1031.severity = none
+
+# --- JS ---------------------------------------------------------------------
+
+[*.js]
+quote_type = double
+# Точки с запятой обязательны: без них ASI иногда склеивает строки
+# в неожиданное выражение, и это ловится только в рантайме.
+insert_final_newline = true

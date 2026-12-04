@@ -1,0 +1,124 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    MMMM.Desktop — окно Windows.
+
+    Роль этого проекта намеренно маленькая: WinForms здесь только для окна,
+    иконки в трее и одного WebView2. Вся логика музыки — в MMMM.Core, вся
+    вёрстка — в web\. Если в этом проекте появится вызов к my.mail.ru, значит
+    архитектура поехала: платформа не имеет права знать про API.
+
+    Зависимость ровно одна — WebView2. Она нужна, потому что UI — это HTML,
+    а не WinForms-контролы: рисовать список из тысяч треков через ListView
+    медленнее и выглядит хуже, чем тот же HTML, что и на телефоне.
+  -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!--
+      Версия Windows в TFM обязательна, а не «просто -windows».
+
+      Пакет WebView2 приносит сборку Microsoft.Web.WebView2.Wpf, собранную
+      под net5.0-windows10.0.17763.0, и она ссылается на WindowsBase 5.0.
+      Без версии в TFM WinForms-проект разрешает WindowsBase 4.0, и MSBuild
+      выдаёт MSB3277 «конфликт версий WindowsBase». С версией обе стороны
+      сходятся на одном наборе ссылок.
+    -->
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>MMMM</AssemblyName>
+    <RootNamespace>MMMM.Desktop</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <!--
+      Иконка подключается только если файл есть. Иначе `dotnet build` на
+      чистом клоне падает с CS7064 «не удалось открыть файл значка», хотя
+      причина — просто не запускали tools\make-icons.ps1. Сборка без иконки
+      некрасива, но должна проходить: это не ошибка кода.
+    -->
+    <ApplicationIcon Condition="Exists('$(MSBuildThisFileDirectory)..\..\assets\icon\mmmm.ico')">..\..\assets\icon\mmmm.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+
+    <!--
+      Иконки и жанры — данные. Копируются в output MSBuild-ом, а не скриптом
+      сборки: иначе `dotnet build` (без build.cmd) даёт приложение без иконки,
+      и это выглядит как «сборка сломана».
+    -->
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MMMM.Core\MMMM.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    UI вшивается ресурсами. LogicalName задан явно: без него ресурс
+    называется по полному пути проекта, и GetManifestResourceStream
+    промахивается мимо имени — окно открывается пустым.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\web\index.html">
+      <LogicalName>MMMM.Web.index.html</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\css\app.css">
+      <LogicalName>MMMM.Web.css.app.css</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\css\theme.css">
+      <LogicalName>MMMM.Web.css.theme.css</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\bridge.js">
+      <LogicalName>MMMM.Web.js.bridge.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\api.js">
+      <LogicalName>MMMM.Web.js.api.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\state.js">
+      <LogicalName>MMMM.Web.js.state.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\player.js">
+      <LogicalName>MMMM.Web.js.player.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\ui.js">
+      <LogicalName>MMMM.Web.js.ui.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\app.js">
+      <LogicalName>MMMM.Web.js.app.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\i18n\ru.json">
+      <LogicalName>MMMM.Web.i18n.ru.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\i18n\en.json">
+      <LogicalName>MMMM.Web.i18n.en.json</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3485.44" />
+  </ItemGroup>
+
+  <!--
+    Пакет WebView2 подключает сразу три сборки: Core, WinForms и WPF.
+    Последняя нам не нужна (у нас WinForms), но она тянет за собой
+    WindowsBase 5.0 и даёт MSB3277 «конфликт версий WindowsBase» — сборка
+    проходит, но с предупреждением, а предупреждения в проекте держатся в
+    нуле.
+
+    Убираем ровно её, до того как MSBuild начнёт разрешать ссылки. Удалять
+    весь пакет нельзя: его targets копируют WebView2Loader.dll, без которой
+    окно не запускается (DllNotFoundException).
+  -->
+  <Target Name="RemoveWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <Content Include="..\..\assets\icon\mmmm.ico" Condition="Exists('$(MSBuildThisFileDirectory)..\..\assets\icon\mmmm.ico')">
+      <Link>mmmm.ico</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

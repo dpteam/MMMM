@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    MMMM.Core — всё, что не зависит от платформы.
+
+    Здесь живут: модели музыки, клиент API mail.ru, кэш файлов, менеджер
+    скачивания, локальный HTTP-сервер раздачи, локальная библиотека и
+    поисковый индекс. Ни одной ссылки на WinForms, Android или UI —
+    поэтому один и тот же код работает на Windows и на телефоне, и
+    «на десктопе починили, на Android нет» невозможно по построению.
+
+    Зависимости: только BCL (System.Net.Http, System.Text.Json).
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MMMM.Core</AssemblyName>
+    <RootNamespace>MMMM.Core</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Список жанров — данные, а не код: он приходит из конфига mail.ru и
+      меняется без нашего релиза. Лежит ресурсом, чтобы не зависеть от
+      рабочего каталога при запуске.
+    -->
+    <EmbeddedResource Include="..\..\assets\genres.json">
+      <LogicalName>MMMM.Core.genres.json</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>

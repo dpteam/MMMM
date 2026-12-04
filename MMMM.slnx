@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MMMM.Core/MMMM.Core.csproj" />
+    <Project Path="src/MMMM.Desktop/MMMM.Desktop.csproj" />
+  </Folder>
+</Solution>

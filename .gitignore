@@ -1,0 +1,129 @@
+# ============================================================================
+#  MMMM — My Mir Mail Music
+#  .gitignore: что не является исходниками
+#
+#  Правило проекта: в репозитории живёт только то, что нельзя восстановить
+#  одной командой. Всё остальное — bin/, obj/, кэш музыки, скачанные SDK —
+#  восстанавливается из build.cmd, tools\ и сети.
+# ============================================================================
+
+# ---------------------------------------------------------------- Сборка и артефакты
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+[Bb]uild/
+x64/
+x86/
+ARM/
+ARM64/
+*.user
+*.suo
+*.sln.docstates
+*.userprefs
+*.dbproj.schemaview
+*.ldf
+*.ndproj
+project.lock.json
+project.fragment.lock.json
+artifacts/
+publish/
+stage/
+*.binlog
+
+# Готовые сборки для раздачи (APK, zip).
+# Почему в .gitignore: это 60 МБ бинарников на каждый релиз, git хранит их
+# целиком в истории и репозиторий распухает необратимо. Раздача — через
+# GitHub Releases, там файлы лежат отдельно от истории.
+dist/
+
+# Локальные настройки IDE и профили запуска
+.vs/
+.vscode/
+.idea/
+*.DotSettings.user
+*.ReSharper
+_ReSharper*/
+*.sln.iml
+
+# ---------------------------------------------------------------- NuGet
+*.nupkg
+*.nuspec.user
+packages/
+.nuget/
+**/project.assets.json
+**/*.nuget.g.props
+**/*.nuget.g.targets
+project.nuget.cache
+
+# ---------------------------------------------------------------- Android
+# .NET Android кладёт сюда промежуточные архивы и подписанные APK.
+*.apk
+*.aab
+*.apks
+*.keystore
+*.jks
+*.idsig
+android/**/bin/
+android/**/obj/
+android/dist/
+local.properties
+
+# ---------------------------------------------------------------- SDK и движки, скачанные скриптами
+# WebView2 SDK тянет tools\fetch-webview2.ps1 (managed DLL + нативная библиотека).
+/lib/webview2/
+# Иконки и шрифты, полученные из assets\logo.svg через tools\make-icons.ps1
+# НЕ игнорируются: они часть репозитория.
+!assets/
+
+# ---------------------------------------------------------------- Кэш музыки
+# Приложение пишет кэш в %LOCALAPPDATA%\MMMM (Windows) или в приватный
+# каталог приложения (Android). Эти пути вне репозитория, но если кто-то
+# запускает в portable-режиме рядом с exe, сюда попадёт кэш.
+/cache/
+/data/
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.opus
+!assets/**/*.mp3
+
+# ---------------------------------------------------------------- Логи и дампы
+*.log
+*.trace
+*.dump
+*.dmp
+*.pdb
+*.mdb
+*.ilk
+*.exp
+logs/
+diag/
+
+# Тестовые выгрузки API (используются при разборе эндпоинтов mail.ru)
+/tools/_dump/
+*.html.tmp
+
+# ---------------------------------------------------------------- ОС
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+*.swp
+*~
+.pnp.*
+
+# ---------------------------------------------------------------- Прочее
+*.tmp
+*.bak
+*.orig
+*.rej
+*.cache
+*.pid
+*.seed
+*.stackdump

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    Тёмная тема без ActionBar: весь интерфейс рисует WebView, а системная
+    шапка только съедала бы место и мигала бы белым при старте.
+  -->
+  <style name="MmmmTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/mmmm_bg</item>
+    <item name="android:statusBarColor">@color/mmmm_bg</item>
+    <item name="android:navigationBarColor">@color/mmmm_bg</item>
+    <item name="android:windowLightStatusBar">false</item>
+  </style>
+</resources>

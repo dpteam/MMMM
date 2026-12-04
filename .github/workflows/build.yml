@@ -1,0 +1,160 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  #  Windows: ядро и десктоп. Это основная сборка — если она красная, релиза нет.
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows (core + desktop)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore MMMM.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build MMMM.slnx -c Release --no-restore -warnaserror -v minimal
+
+      # Иконки генерируются из SVG. В CI Edge есть, поэтому это должно работать;
+      # если нет — сборка продолжится, но артефакт будет без иконки.
+      - name: Generate icons
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1
+        continue-on-error: true
+
+      - name: Selftest
+        run: |
+          $exe = "bin\MMMM.Desktop\net10.0-windows\MMMM.exe"
+          if (-not (Test-Path $exe)) { throw "exe not produced" }
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "selftest failed with $LASTEXITCODE" }
+        shell: pwsh
+
+      # Проверки контракта и кодировок. Отдельным шагом после сборки, чтобы
+      # в логе было видно, что именно упало.
+      - name: Contract and encoding checks
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/check.ps1 -SkipBuild
+
+      - name: Publish self-contained
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File publish.cmd
+
+      - name: Upload artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmmm-windows-${{ github.ref_name }}
+          path: publish/
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  #  Android: отдельная работа, потому что нужен SDK и JDK.
+  #  Не блокирует Windows-релиз, но красный статус виден.
+  # ---------------------------------------------------------------------------
+  android:
+    name: Android (APK)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'microsoft'
+          java-version: '21'
+
+      - name: Install Android workload
+        run: dotnet workload install android
+
+      - name: Generate icons
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1
+        continue-on-error: true
+
+      - name: Build APK
+        run: |
+          dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
+        shell: pwsh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmmm-android
+          path: src/MMMM.Android/bin/Release/net10.0-android/*-Signed.apk
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  #  Release: собирает то, что уже проверено, и прикладывает к тегу.
+  # ---------------------------------------------------------------------------
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows]
+    runs-on: windows-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Версия берётся из тега, а не из csproj: иначе exe рапортует старую
+      # версию, и самообновление предлагает то, что уже стоит.
+      - name: Publish
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          dotnet publish src/MMMM.Desktop/MMMM.Desktop.csproj -c Release -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none `
+            -p:Version=$version `
+            -p:FileVersion=$version `
+            -o publish -v minimal
+
+      - name: Package
+        shell: pwsh
+        run: |
+          if (Test-Path assets/icon/mmmm.ico) { Copy-Item assets/icon/mmmm.ico publish/ }
+          Copy-Item README.md publish/ -ErrorAction SilentlyContinue
+          Copy-Item LICENSE publish/ -ErrorAction SilentlyContinue
+          Compress-Archive -Path publish/* -DestinationPath "MMMM-${{ github.ref_name }}-win-x64.zip"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MMMM-${{ github.ref_name }}-win-x64.zip
+          generate_release_notes: true
+          draft: true

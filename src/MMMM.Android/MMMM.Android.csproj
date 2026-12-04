@@ -1,0 +1,143 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    MMMM.Android — телефон.
+
+    Как и Windows-проект, этот ничего не знает про API mail.ru: вся логика в
+    MMMM.Core, вся вёрстка в web\. Здесь только Activity, WebView и то, что
+    умеет исключительно Android (foreground-сервис, диалог каталога, интенты).
+
+    UI берётся из Assets/web — те же файлы, что вшиваются в Windows-exe.
+    Один источник правды: поправили строку в web/js — она изменилась на
+    обеих платформах, расхождения «на телефоне другая кнопка» невозможно.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+
+    <ApplicationId>xyz.dartpower.mmmm</ApplicationId>
+    <!--
+      versionCode — целое, которое сравнивает Android при установке.
+
+      Должен расти с каждым релизом: при том же значении система считает
+      пакет «тем же самым», и `adb install -r` может не переустановить
+      сборку с изменениями. 0.1.0 -> 1, 0.1.1 -> 2 и так далее.
+      ApplicationDisplayVersion — то, что видит человек.
+    -->
+    <ApplicationVersion>4</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.1-alpha</ApplicationDisplayVersion>
+
+    <AssemblyName>MMMM.Droid</AssemblyName>
+    <RootNamespace>MMMM.Droid</RootNamespace>
+
+    <!--
+      Fast Deployment выключен осознанно. В Debug .NET Android по умолчанию
+      собирает APK-оболочку, а сборки доливает через IDE. Такой APK,
+      поставленный обычным adb install, падает на старте с
+      «No assemblies found in .../.__override__». Нам нужен файл, который
+      ставится на любой телефон без IDE.
+    -->
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+
+    <!--
+      Три ABI, а не две. По умолчанию собираются arm64-v8a и x86_64, и такой
+      APK не ставится на 32-битный телефон («пакет недействителен»).
+    -->
+    <RuntimeIdentifiers>android-arm64;android-arm;android-x64</RuntimeIdentifiers>
+
+    <!--
+      Подпись всеми тремя схемами: часть прошивок читает v3-only как
+      «пакет повреждён». v1 и v2 не стоят ничего и снимают этот класс отказов.
+    -->
+    <AndroidApkSignerAdditionalArguments>--v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true</AndroidApkSignerAdditionalArguments>
+
+    <TrimMode>partial</TrimMode>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+
+    <!--
+      AOT требует обрезки, а обрезка выкидывает то, что вызывается только из
+      Java (JavascriptInterface, Activity по имени класса) и через рефлексию.
+      Такое на телефоне видно не как ошибка сборки, а как «кнопка не работает».
+    -->
+    <RunAOTCompilation>false</RunAOTCompilation>
+
+    <!--
+      Marshal methods ВЫКЛЮЧЕНЫ осознанно.
+
+      В Release .NET Android по умолчанию генерирует нативные переходы JNI
+      (AndroidEnableMarshalMethods=true). На этой сборке это ломает
+      регистрацию natives для Activity: Java-класс crc64...MainActivity
+      существует, а его n_onCreate не находит managed-реализацию, и
+      приложение падает на старте с
+
+        UnsatisfiedLinkError: No implementation found for void
+        crc6468c1ef4ac718f7e7.MainActivity.n_onCreate(android.os.Bundle)
+
+      Проверено на Infinix X6831 / Android 13: Debug-сборка (где marshal
+      methods выключены по умолчанию) запускается, Release с ними — падает
+      с тем же стеком. Цена отказа — доли миллисекунды на переход JNI,
+      цена ошибки — неработающее приложение.
+    -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+
+    <!--
+      Явно apk, а не aab: alpha раздаётся файлом, а не через Play. Без этой
+      строки значение по умолчанию зависит от версии SDK и может оказаться
+      aab, который на телефон не поставишь.
+    -->
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MMMM.Core\MMMM.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    UI. Пути сохраняются как web/... — AssetWebViewClient ищет их по этому
+    префиксу. Если положить файлы в корень Assets, относительные пути внутри
+    index.html перестанут совпадать.
+  -->
+  <ItemGroup>
+    <AndroidAsset Include="..\..\web\index.html">
+      <Link>web/index.html</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\css\app.css">
+      <Link>web/css/app.css</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\css\theme.css">
+      <Link>web/css/theme.css</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\bridge.js">
+      <Link>web/js/bridge.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\api.js">
+      <Link>web/js/api.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\state.js">
+      <Link>web/js/state.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\player.js">
+      <Link>web/js/player.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\ui.js">
+      <Link>web/js/ui.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\app.js">
+      <Link>web/js/app.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\i18n\ru.json">
+      <Link>web/i18n/ru.json</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\i18n\en.json">
+      <Link>web/i18n/en.json</Link>
+    </AndroidAsset>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="MMMM">
+  <title>MMMM</title>
+  <!--
+    Иконка приложения: тот же знак, что в logo.svg, но плотнее — ножки
+    занимают больше холста, а свечения нет вовсе (на 16 px оно превращается
+    в грязное пятно). Фон прозрачный: Windows кладёт иконку на панель задач,
+    Android — на свой фон adaptive icon.
+  -->
+  <defs>
+    <linearGradient id="mmmmIconLegs" x1="56" y1="80" x2="456" y2="432" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#906cff"/>
+      <stop offset="0.5" stop-color="#6f7dff"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <linearGradient id="mmmmIconCross" x1="104" y1="128" x2="408" y2="308" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b892ff"/>
+      <stop offset="1" stop-color="#6c9bff"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="56" y="80" width="96" height="352" rx="48" fill="url(#mmmmIconLegs)"/>
+  <path d="M104,128 L256,308 L408,128" fill="none" stroke="url(#mmmmIconCross)" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="360" y="80" width="96" height="352" rx="48" fill="url(#mmmmIconLegs)"/>
+</svg>

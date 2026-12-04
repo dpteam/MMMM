@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="MMMM">
+  <title>MMMM</title>
+  <!--
+    Monochrome-слой Android adaptive icon (foreground). Один цвет, без
+    градиентов и фильтров: система сама перекрашивает слой под тему.
+    Геометрия 1:1 с icon.svg, чтобы знак не «прыгал» при смене темы.
+  -->
+  <rect x="56" y="80" width="96" height="352" rx="48" fill="#ffffff"/>
+  <path d="M104,128 L256,308 L408,128" fill="none" stroke="#ffffff" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="360" y="80" width="96" height="352" rx="48" fill="#ffffff"/>
+</svg>

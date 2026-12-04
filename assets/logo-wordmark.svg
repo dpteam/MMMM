@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 550 128" width="550" height="128" role="img" aria-label="MMMM — My Mir Mail Music">
+  <title>MMMM — My Mir Mail Music</title>
+  <!--
+    Горизонтальный логотип для README: знак слева, слово «MMMM» справа.
+    Каждая буква нарисована тем же приёмом, что и знак (две ножки + V),
+    поэтому подпись и иконка выглядят как одна система, а не как «иконка
+    плюс случайный шрифт». Буквы — пути, а не <text>: иначе на машине без
+    нужного шрифта подпись разъедется, а в SVG-конвертерах просто исчезнет.
+  -->
+  <defs>
+    <linearGradient id="mmmmWmMark" x1="64" y1="96" x2="448" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#906cff"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <linearGradient id="mmmmWmMarkCross" x1="110" y1="140" x2="402" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b892ff"/>
+      <stop offset="1" stop-color="#6c9bff"/>
+    </linearGradient>
+    <!-- Один градиент на всё слово: цвет течёт слева направо, как в знаке. -->
+    <linearGradient id="mmmmWmText" x1="170" y1="0" x2="534" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b8a6ff"/>
+      <stop offset="0.5" stop-color="#8b8dff"/>
+      <stop offset="1" stop-color="#5f9dff"/>
+    </linearGradient>
+    <filter id="mmmmWmGlow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+  </defs>
+
+  <!-- Знак: 0.34 от logo.svg, прижат влево и отцентрован по высоте. -->
+  <g transform="translate(-5.8,-23.8) scale(0.34)">
+    <g filter="url(#mmmmWmGlow)" opacity="0.45">
+      <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmWmMark)"/>
+      <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmWmMarkCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmWmMark)"/>
+    </g>
+    <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmWmMark)"/>
+    <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmWmMarkCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmWmMark)"/>
+  </g>
+
+  <!-- Слово «MMMM»: шаг 95, буква 78x78, ножка 22, V со скруглением. -->
+  <g fill="url(#mmmmWmText)" stroke="url(#mmmmWmText)">
+    <g>
+      <rect x="170" y="25" width="22" height="78" rx="11" stroke="none"/>
+      <path d="M181,37.5 L209,75 L237,37.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="226" y="25" width="22" height="78" rx="11" stroke="none"/>
+    </g>
+    <g>
+      <rect x="265" y="25" width="22" height="78" rx="11" stroke="none"/>
+      <path d="M276,37.5 L304,75 L332,37.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="321" y="25" width="22" height="78" rx="11" stroke="none"/>
+    </g>
+    <g>
+      <rect x="360" y="25" width="22" height="78" rx="11" stroke="none"/>
+      <path d="M371,37.5 L399,75 L427,37.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="416" y="25" width="22" height="78" rx="11" stroke="none"/>
+    </g>
+    <g>
+      <rect x="455" y="25" width="22" height="78" rx="11" stroke="none"/>
+      <path d="M466,37.5 L494,75 L522,37.5" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="511" y="25" width="22" height="78" rx="11" stroke="none"/>
+    </g>
+  </g>
+</svg>

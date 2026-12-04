@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="MMMM">
+  <title>MMMM — My Mir Mail Music</title>
+  <!--
+    Знак: две вертикальные полосы-ножки и V-перекладина между ними. Читается
+    двумя способами сразу — как буква M и как эквалайзер, у которого средняя
+    полоса «просела». V начинается ниже верхушек ножек: если поднять её к
+    самому верху, верхушки перестают читаться как плечи M и знак превращается
+    в треугольник. Проверено на 16 px.
+    Фон прозрачный: знак кладётся на любой фон.
+  -->
+  <defs>
+    <linearGradient id="mmmmLogoLegs" x1="64" y1="96" x2="448" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#906cff"/>
+      <stop offset="0.5" stop-color="#6f7dff"/>
+      <stop offset="1" stop-color="#4f8cff"/>
+    </linearGradient>
+    <linearGradient id="mmmmLogoCross" x1="110" y1="140" x2="402" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b892ff"/>
+      <stop offset="1" stop-color="#6c9bff"/>
+    </linearGradient>
+    <filter id="mmmmLogoGlow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+  </defs>
+
+  <!-- Свечение: размытая копия знака под ним. Только для крупных размеров. -->
+  <g filter="url(#mmmmLogoGlow)" opacity="0.5">
+    <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmLogoLegs)"/>
+    <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmLogoCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmLogoLegs)"/>
+  </g>
+
+  <!-- Чистый знак поверх свечения. -->
+  <rect x="64" y="96" width="92" height="320" rx="46" fill="url(#mmmmLogoLegs)"/>
+  <path d="M110,140 L256,300 L402,140" fill="none" stroke="url(#mmmmLogoCross)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="356" y="96" width="92" height="320" rx="46" fill="url(#mmmmLogoLegs)"/>
+</svg>

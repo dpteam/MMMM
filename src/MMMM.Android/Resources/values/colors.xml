@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Тот же фон, что в web/css/theme.css: иначе при старте видна белая вспышка. -->
+  <color name="mmmm_bg">#0E1116</color>
+  <color name="mmmm_accent">#7C5CFF</color>
+</resources>

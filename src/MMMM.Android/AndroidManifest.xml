@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!--
+    Интернет — единственное, что нужно для каталога и музыки.
+    WAKE_LOCK — чтобы звук не останавливался при блокировке экрана.
+    FOREGROUND_SERVICE + MEDIA_PLAYBACK — музыка продолжается в фоне.
+    POST_NOTIFICATIONS — с API 33 без него foreground-уведомление не видно,
+    и система убивает сервис.
+    READ_MEDIA_AUDIO / WRITE_EXTERNAL_STORAGE — только для экспорта
+    скачанного в общую папку «Музыка». На новых Android это SAF, разрешение
+    нужно на старых.
+  -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+                   android:maxSdkVersion="28" />
+
+  <!--
+    ВАЖНО: здесь НЕТ <activity> и <service>.
+
+    Они объявлены атрибутами [Activity] и [Service] в C#-классах, и .NET
+    Android сам генерирует для них записи в манифесте. Если продублировать
+    их руками, получаются ДВЕ активности с разными именами:
+
+      xyz.dartpower.mmmm.MainActivity   <- из ручного android:name=".MainActivity"
+      MMMM.Android.MainActivity         <- из атрибута
+
+    Первая указывает на несуществующий класс: ярлык на рабочем столе
+    запускает её и приложение падает при старте. А поскольку обе объявлены
+    с category.LAUNCHER, на телефоне появляются два ярлыка, и Android
+    спрашивает, каким открывать (ResolverActivity).
+
+    Правило: имя класса живёт в одном месте — в атрибуте. Манифест отвечает
+    только за разрешения и настройки приложения.
+  -->
+
+  <application
+      android:label="@string/app_name"
+      android:icon="@mipmap/appicon"
+      android:roundIcon="@mipmap/appicon_round"
+      android:allowBackup="true"
+      android:supportsRtl="true"
+      android:usesCleartextTraffic="true"
+      android:networkSecurityConfig="@xml/network_security_config"
+      android:hardwareAccelerated="true">
+
+    <!--
+      usesCleartextTraffic + networkSecurityConfig: звук идёт с локального
+      http://127.0.0.1:PORT, а Android с API 28 по умолчанию запрещает
+      cleartext. Разрешаем его ТОЛЬКО для loopback (см. xml), иначе
+      WebView откажется играть, и это выглядит как «плеер не работает».
+    -->
+
+  </application>
+
+</manifest>

@@ -1,0 +1,138 @@
+/* =====================================================================
+   theme.css — единственное место, где живут цвета.
+
+   Правило проекта: в app.css не должно быть ни одного литерала цвета.
+   Иначе светлая тема «работает наполовину»: фон поменялся, а подписи
+   остались белыми на белом. Все оттенки — переменные здесь.
+   ===================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* --- база --- */
+  --bg: #0e1116;
+  --bg-2: #151a21;
+  --surface: #171d26;
+  --surface-2: #1e2531;
+  --surface-3: #252e3c;
+
+  --hover: rgba(255, 255, 255, 0.06);
+  --active: rgba(255, 255, 255, 0.1);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* --- текст --- */
+  --text: #e9edf5;
+  --text-dim: #9ba7b8;
+  --text-faint: #7f8a9c;
+  --text-inverse: #0e1116;
+
+  /* --- акцент --- */
+  --accent: #7c5cff;
+  --accent-2: #4f8cff;
+  --accent-grad: linear-gradient(135deg, #7c5cff 0%, #4f8cff 100%);
+  --accent-soft: rgba(124, 92, 255, 0.16);
+  --accent-line: rgba(124, 92, 255, 0.42);
+
+  /* --- состояния --- */
+  --success: #3ddc97;
+  --danger: #ff6b6b;
+  --warn: #ffc861;
+  --danger-soft: rgba(255, 107, 107, 0.14);
+  --success-soft: rgba(61, 220, 151, 0.14);
+
+  /* --- слои и тени --- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 10px 28px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 18px 60px rgba(0, 0, 0, 0.55);
+  --scrim: rgba(4, 6, 10, 0.62);
+  --scrim-soft: rgba(4, 6, 10, 0.2);
+
+  --skeleton: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.1) 45%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+
+  --track-bg: rgba(255, 255, 255, 0.14);
+  --cover-bg: linear-gradient(135deg, #2a3446 0%, #1b2230 100%);
+  --cover-shine: rgba(255, 255, 255, 0.07);
+  --topbar-bg: rgba(14, 17, 22, 0.84);
+  --player-bg: rgba(17, 21, 28, 0.94);
+  --modal-bg: #171d26;
+
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line);
+
+  /* --- оттенки карточек жанров (без литералов в app.css) --- */
+  --tint-1: rgba(124, 92, 255, 0.34);
+  --tint-2: rgba(79, 140, 255, 0.34);
+  --tint-3: rgba(61, 220, 151, 0.26);
+  --tint-4: rgba(255, 107, 107, 0.26);
+  --tint-5: rgba(255, 200, 97, 0.26);
+  --tint-6: rgba(196, 124, 255, 0.3);
+
+  /* --- геометрия и ритм --- */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius: 12px;
+  --radius-sm: 9px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  --sidebar-w: 248px;
+  --topbar-h: 64px;
+  --player-h: 88px;
+  --gap: 16px;
+  --pad: 24px;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f6f7fb;
+  --bg-2: #eef0f7;
+  --surface: #ffffff;
+  --surface-2: #f2f4fa;
+  --surface-3: #e8ecf5;
+
+  --hover: rgba(16, 20, 30, 0.05);
+  --active: rgba(16, 20, 30, 0.08);
+  --border: rgba(16, 20, 30, 0.09);
+  --border-strong: rgba(16, 20, 30, 0.18);
+
+  --text: #151a23;
+  --text-dim: #5b6474;
+  --text-faint: #656e7e;
+  --text-inverse: #ffffff;
+
+  --accent-soft: rgba(124, 92, 255, 0.12);
+  --accent-line: rgba(124, 92, 255, 0.5);
+
+  --danger-soft: rgba(255, 107, 107, 0.12);
+  --success-soft: rgba(61, 220, 151, 0.16);
+
+  --shadow-1: 0 1px 2px rgba(16, 20, 30, 0.06), 0 10px 28px rgba(16, 20, 30, 0.08);
+  --shadow-2: 0 18px 60px rgba(16, 20, 30, 0.18);
+  --scrim: rgba(16, 20, 30, 0.34);
+  --scrim-soft: rgba(16, 20, 30, 0.06);
+
+  --skeleton: linear-gradient(
+    90deg,
+    rgba(16, 20, 30, 0.05) 0%,
+    rgba(16, 20, 30, 0.1) 45%,
+    rgba(16, 20, 30, 0.05) 100%
+  );
+
+  --track-bg: rgba(16, 20, 30, 0.12);
+  --cover-bg: linear-gradient(135deg, #e8ecf7 0%, #dbe1ef 100%);
+  --cover-shine: rgba(16, 20, 30, 0.05);
+  --topbar-bg: rgba(246, 247, 251, 0.86);
+  --player-bg: rgba(255, 255, 255, 0.94);
+  --modal-bg: #ffffff;
+
+  --tint-1: rgba(124, 92, 255, 0.18);
+  --tint-2: rgba(79, 140, 255, 0.18);
+  --tint-3: rgba(61, 220, 151, 0.2);
+  --tint-4: rgba(255, 107, 107, 0.18);
+  --tint-5: rgba(255, 200, 97, 0.22);
+  --tint-6: rgba(196, 124, 255, 0.18);
+}

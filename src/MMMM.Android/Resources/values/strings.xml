@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">MMMM</string>
+  <string name="notification_channel_playback">Воспроизведение</string>
+  <string name="notification_channel_playback_desc">Показывает, что играет музыка</string>
+  <string name="notification_playing">MMMM играет музыку</string>
+</resources>

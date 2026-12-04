@@ -1,0 +1,988 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using MMMM.Core.Abstractions;
+using MMMM.Core.Models;
+using MMMM.Core.Storage;
+
+namespace MMMM.Core.Ipc
+{
+    /// <summary>
+    /// Диспетчер моста: принимает JSON-запрос из UI, вызывает нужный сервис,
+    /// возвращает JSON-ответ.
+    ///
+    /// Один на всё приложение и единственное место, где встречаются UI и
+    /// ядро. Платформа (WinForms/Android) только передаёт сюда строку и
+    /// отправляет обратно то, что вернулось — никакой своей логики.
+    ///
+    /// Главное правило: **каждый запрос получает ровно один ответ**. Ни
+    /// одного пути, где обработчик выходит молча. Поэтому тело целиком
+    /// обёрнуто в try/catch, а неизвестная команда — это явная ошибка, а не
+    /// тишина: иначе кнопка в UI висит в состоянии «…» навсегда, и это
+    /// выглядит как «приложение зависло».
+    /// </summary>
+    public sealed class BridgeDispatcher
+    {
+        private readonly ICatalogApi _catalog;
+        private readonly ISearchService _search;
+        private readonly ILibraryStore _library;
+        private readonly IMediaCache _cache;
+        private readonly IDownloadManager _downloads;
+        private readonly IMediaServer _server;
+        private readonly ISettingsStore _settings;
+        private readonly IPlatformHost _host;
+
+        /// <summary>
+        /// Событие для платформы: «отправь этот JSON в UI». Платформа
+        /// подписывается и толкает строку в WebView.
+        /// </summary>
+        public event Action<string> Outgoing;
+
+        public BridgeDispatcher(
+            ICatalogApi catalog,
+            ISearchService search,
+            ILibraryStore library,
+            IMediaCache cache,
+            IDownloadManager downloads,
+            IMediaServer server,
+            ISettingsStore settings,
+            IPlatformHost host)
+        {
+            _catalog = catalog;
+            _search = search;
+            _library = library;
+            _cache = cache;
+            _downloads = downloads;
+            _server = server;
+            _settings = settings;
+            _host = host;
+        }
+
+        /// <summary>
+        /// Подписаться на события сервисов и превратить их в события UI.
+        /// Вызывать один раз после конструктора.
+        /// </summary>
+        public void AttachEvents()
+        {
+            _downloads.ProgressChanged += dto => Emit(BridgeContract.Events.DownloadProgress, dto);
+
+            _downloads.Completed += track =>
+            {
+                Emit(BridgeContract.Events.DownloadDone, new Dictionary<string, object>
+                {
+                    { "fileId", track.FileId },
+                    { "path", _cache.GetPath(track.FileId) },
+                    { "sizeBytes", _cache.GetSize(track.FileId) }
+                });
+            };
+
+            _downloads.Failed += dto => Emit(BridgeContract.Events.DownloadFailed, dto);
+        }
+
+        /// <summary>
+        /// Обработать запрос. Возвращает готовую JSON-строку для отправки в UI.
+        /// Никогда не бросает исключение и никогда не возвращает null.
+        /// </summary>
+        public async Task<string> HandleAsync(string requestJson, CancellationToken ct)
+        {
+            string id = "";
+            string cmd = "";
+
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(requestJson ?? ""))
+                {
+                    JsonElement root = doc.RootElement;
+
+                    id = ReadString(root, "id");
+                    cmd = ReadString(root, "cmd");
+
+                    object data = await RouteAsync(cmd, root, id, ct).ConfigureAwait(false);
+
+                    return Ok(id, data);
+                }
+            }
+            catch (JsonException ex)
+            {
+                Log.Warn("IPC", "битый запрос: " + ex.Message);
+                return Fail(id, BridgeContract.ErrorCodes.BadRequest, "Некорректный JSON запроса");
+            }
+            catch (MusicApiException ex)
+            {
+                // Ожидаемые отказы сети/разбора: логируем коротко, UI покажет
+                // перевод по коду.
+                Log.Warn("IPC", cmd + ": " + ex.Code + " " + ex.Message);
+                return Fail(id, ex.Code, ex.Message);
+            }
+            catch (OperationCanceledException)
+            {
+                return Fail(id, BridgeContract.ErrorCodes.Cancelled, "Отменено");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                Log.Error("IPC", cmd + ": " + ex.Message);
+                return Fail(id, BridgeContract.ErrorCodes.Permission, "Нет доступа к файлу или каталогу");
+            }
+            catch (IOException ex) when (IsDiskFull(ex))
+            {
+                Log.Error("IPC", cmd + ": диск заполнен: " + ex.Message);
+                return Fail(id, BridgeContract.ErrorCodes.DiskFull, "Недостаточно места на диске");
+            }
+            catch (Exception ex)
+            {
+                // Последний рубеж. Сюда попадать не должны, но если попали —
+                // UI всё равно обязан получить ответ.
+                Log.Error("IPC", cmd + ": " + ex.GetType().Name + " " + ex.Message);
+                return Fail(id, BridgeContract.ErrorCodes.Unknown, ex.Message);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        //  Маршрутизация
+        // ------------------------------------------------------------------
+
+        private async Task<object> RouteAsync(string cmd, JsonElement req, string id, CancellationToken ct)
+        {
+            switch (cmd)
+            {
+                // ----------------------------------------------------------
+                //  Приложение
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.AppInfo:
+                    return BuildAppInfo();
+
+                case BridgeContract.Commands.AppOpenUrl:
+                {
+                    string url = ReadString(req, "url");
+                    if (!IsSafeUrl(url))
+                        throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Разрешены только ссылки http/https");
+
+                    await _host.OpenUrlAsync(url, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                case BridgeContract.Commands.AppPickFolder:
+                {
+                    string folder = await _host.PickFolderAsync(ct).ConfigureAwait(false);
+                    return new Dictionary<string, object> { { "path", folder ?? "" } };
+                }
+
+                case BridgeContract.Commands.AppRevealFolder:
+                {
+                    SettingsDto s = _settings.Current ?? new SettingsDto();
+                    string path = ReadString(req, "path");
+                    if (path.Length == 0) path = EffectiveDownloadDir(s);
+
+                    await _host.RevealFolderAsync(path, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                // ----------------------------------------------------------
+                //  Каталог
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.CatalogGenres:
+                    return _catalog.GetGenres();
+
+                case BridgeContract.Commands.CatalogGenreTracks:
+                {
+                    string keyword = RequireKeyword(req);
+                    Page<Track> page = await _catalog
+                        .GetGenreTracksAsync(keyword, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    return DtoMapper.ToDtoPage(page);
+                }
+
+                case BridgeContract.Commands.CatalogGenreAlbums:
+                {
+                    string keyword = RequireKeyword(req);
+                    Page<Playlist> page = await _catalog
+                        .GetGenreAlbumsAsync(keyword, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    return DtoMapper.ToDtoPage(page);
+                }
+
+                case BridgeContract.Commands.CatalogGenreArtists:
+                {
+                    string keyword = RequireKeyword(req);
+                    Page<Artist> page = await _catalog
+                        .GetGenreArtistsAsync(keyword, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    return DtoMapper.ToDtoPage(page);
+                }
+
+                case BridgeContract.Commands.CatalogGenrePlaylists:
+                {
+                    string keyword = RequireKeyword(req);
+                    Page<Playlist> page = await _catalog
+                        .GetGenrePlaylistsAsync(keyword, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    return DtoMapper.ToDtoPage(page);
+                }
+
+                case BridgeContract.Commands.CatalogGenreInfo:
+                {
+                    string keyword = RequireKeyword(req);
+                    GenreInfo info = await _catalog.GetGenreInfoAsync(keyword, ct).ConfigureAwait(false);
+                    return info;
+                }
+
+                // ----------------------------------------------------------
+                //  Плейлист / трек / исполнитель
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.PlaylistGet:
+                {
+                    string playlistId = RequireString(req, "id");
+                    Playlist p = await _catalog.GetPlaylistAsync(playlistId, ct).ConfigureAwait(false);
+                    return DtoMapper.ToDto(p);
+                }
+
+                case BridgeContract.Commands.PlaylistTracks:
+                {
+                    string playlistId = RequireString(req, "id");
+                    Page<Track> page = await _catalog
+                        .GetPlaylistTracksAsync(playlistId, ReadLimit(req, 100), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    PageDto<TrackDto> dto = DtoMapper.ToDtoPage(page);
+                    await EnrichAsync(dto.Items, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                case BridgeContract.Commands.TrackGet:
+                {
+                    string fileId = RequireFileId(req);
+                    Track t = await _catalog.GetTrackAsync(fileId, ct).ConfigureAwait(false);
+                    TrackDto dto = DtoMapper.ToDto(t);
+                    await EnrichAsync(new List<TrackDto> { dto }, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                case BridgeContract.Commands.ArtistGet:
+                {
+                    string q = RequireString(req, "q");
+                    Artist a = await _catalog.GetArtistAsync(q, ct).ConfigureAwait(false);
+                    return DtoMapper.ToDto(a);
+                }
+
+                case BridgeContract.Commands.ArtistTracks:
+                {
+                    string q = RequireString(req, "q");
+                    Page<Track> page = await _catalog
+                        .GetArtistTracksAsync(q, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .ConfigureAwait(false);
+
+                    PageDto<TrackDto> dto = DtoMapper.ToDtoPage(page);
+                    await EnrichAsync(dto.Items, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                case BridgeContract.Commands.RecommendationsGet:
+                {
+                    List<Track> tracks = await _catalog
+                        .GetRecommendationsAsync(ReadInt(req, "page", 1), ct)
+                        .ConfigureAwait(false);
+
+                    List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
+                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                // ----------------------------------------------------------
+                //  Поиск
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.SearchLocal:
+                {
+                    string query = ReadString(req, "query");
+                    List<Track> tracks = await _search
+                        .SearchLocalAsync(query, ReadLimit(req, 50), ct)
+                        .ConfigureAwait(false);
+
+                    List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
+                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                case BridgeContract.Commands.SearchWeb:
+                {
+                    string query = ReadString(req, "query");
+                    ValidateQuery(query);
+
+                    SearchResult result = await _search
+                        .SearchWebAsync(query, ct)
+                        .ConfigureAwait(false);
+
+                    List<TrackDto> dto = DtoMapper.ToDtoList(result.Tracks);
+                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+
+                    return new SearchResultDto
+                    {
+                        Query = query,
+                        Remote = dto,
+                        RemoteTruncated = result.Truncated,
+                        // Непусто — mail.ru увёл на страницу артиста. UI
+                        // покажет «вы искали артиста» вместо «ничего не найдено»,
+                        // и это будет правдой.
+                        RedirectedToArtist = result.RedirectedToArtist ?? ""
+                    };
+                }
+
+                // ----------------------------------------------------------
+                //  Библиотека
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.LibraryList:
+                {
+                    string filter = ReadString(req, "filter");
+                    string sort = ReadString(req, "sort");
+
+                    if (filter.Length == 0) filter = "all";
+                    if (sort.Length == 0) sort = "added";
+
+                    List<Track> tracks = await _library.ListTracksAsync(filter, sort, ct).ConfigureAwait(false);
+                    List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
+                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+                    return dto;
+                }
+
+                case BridgeContract.Commands.LibraryAdd:
+                {
+                    Track track = ReadTrack(req);
+                    await _library.AddTrackAsync(track, ct).ConfigureAwait(false);
+                    EmitChanged();
+                    return new Dictionary<string, object> { { "saved", true } };
+                }
+
+                case BridgeContract.Commands.LibraryRemove:
+                {
+                    string fileId = RequireFileId(req);
+                    await _library.RemoveTrackAsync(fileId, ct).ConfigureAwait(false);
+                    EmitChanged();
+                    return new Dictionary<string, object> { { "saved", false } };
+                }
+
+                case BridgeContract.Commands.LibraryHas:
+                {
+                    string fileId = RequireFileId(req);
+                    bool has = await _library.HasTrackAsync(fileId, ct).ConfigureAwait(false);
+                    return new Dictionary<string, object> { { "saved", has } };
+                }
+
+                // ----------------------------------------------------------
+                //  Локальные плейлисты
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.LocalPlaylistsList:
+                    return await _library.ListPlaylistsAsync(ct).ConfigureAwait(false);
+
+                case BridgeContract.Commands.LocalPlaylistCreate:
+                {
+                    string name = ReadString(req, "name");
+                    return await _library.CreatePlaylistAsync(name, ct).ConfigureAwait(false);
+                }
+
+                case BridgeContract.Commands.LocalPlaylistRename:
+                {
+                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string name = ReadString(req, "name");
+                    await _library.RenamePlaylistAsync(playlistId, name, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                case BridgeContract.Commands.LocalPlaylistDelete:
+                {
+                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    await _library.DeletePlaylistAsync(playlistId, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                case BridgeContract.Commands.LocalPlaylistAddTrack:
+                {
+                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string fileId = RequireFileId(req);
+                    await _library.AddToPlaylistAsync(playlistId, fileId, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                case BridgeContract.Commands.LocalPlaylistRemoveTrack:
+                {
+                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string fileId = RequireFileId(req);
+                    await _library.RemoveFromPlaylistAsync(playlistId, fileId, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                // ----------------------------------------------------------
+                //  Скачивание и кэш
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.DownloadEnqueue:
+                {
+                    List<Track> tracks = await ReadTrackListAsync(req, ct).ConfigureAwait(false);
+                    await _downloads.EnqueueAsync(tracks, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                case BridgeContract.Commands.DownloadCancel:
+                {
+                    string fileId = RequireFileId(req);
+                    _downloads.Cancel(fileId);
+                    return null;
+                }
+
+                case BridgeContract.Commands.DownloadList:
+                    return _downloads.Snapshot();
+
+                case BridgeContract.Commands.CacheStats:
+                {
+                    CacheStatsDto stats = _cache.GetStats();
+                    stats.LimitBytes = (_settings.Current ?? new SettingsDto()).CacheLimitBytes;
+                    return stats;
+                }
+
+                case BridgeContract.Commands.CacheClear:
+                {
+                    bool keepSaved = ReadBool(req, "keepSaved", true);
+
+                    // Что нельзя удалять: файлы сохранённых треков, если
+                    // пользователь просил их сохранить. Иначе «очистить кэш»
+                    // стирает библиотеку, и это выглядит как потеря данных.
+                    var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    if (keepSaved)
+                    {
+                        List<Track> saved = await _library.ListTracksAsync("all", "added", ct).ConfigureAwait(false);
+                        foreach (Track t in saved)
+                            if (t != null && t.IsValid) keep.Add(t.FileId);
+                    }
+
+                    // У TrimToLimit лимит 0 означает «без лимита», а нам нужна
+                    // именно полная очистка. Поэтому просим 1 байт: под нож
+                    // идёт всё, кроме явно сохранённого.
+                    int removed = ClearAll(keep);
+
+                    return new Dictionary<string, object> { { "removed", removed }, { "kept", keep.Count } };
+                }
+
+                // ----------------------------------------------------------
+                //  Плеер
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.PlayerMediaUrl:
+                {
+                    string fileId = RequireFileId(req);
+
+                    // Обычный путь: свой сервер. Он отдаёт из кэша, умеет
+                    // Range и работает офлайн.
+                    if (_server.Port != 0)
+                        return new Dictionary<string, object> { { "url", _server.GetMediaUrl(fileId) } };
+
+                    // Аварийный путь: сервер не поднялся (на Android это
+                    // возможно, если платформа не дала открыть сокет).
+                    // Тогда играем напрямую с mail.ru.
+                    //
+                    // Что теряем: кэш при воспроизведении и офлайн. Что
+                    // получаем: приложение не превращается в чёрный экран
+                    // из-за одной неработающей подсистемы. Скачивание при
+                    // этом продолжает работать — оно идёт мимо сервера.
+                    Log.Warn("SRV", "локальный сервер не запущен, играем напрямую");
+
+                    return new Dictionary<string, object>
+                    {
+                        { "url", "https://moosic.my.mail.ru/file/" + fileId + ".mp3" },
+                        { "direct", true }
+                    };
+                }
+
+                case BridgeContract.Commands.PlayerSetPlaying:
+                {
+                    // Android: обновить медиа-уведомление (заголовок, кнопки,
+                    // состояние). Windows: пустышка.
+                    var info = new PlaybackInfo
+                    {
+                        Playing = ReadBool(req, "playing", false),
+                        Title = ReadString(req, "title"),
+                        Artist = ReadString(req, "artist"),
+                        CoverUrl = ReadString(req, "coverUrl"),
+                        DurationMs = ReadLong(req, "durationMs", 0),
+                        PositionMs = ReadLong(req, "positionMs", 0)
+                    };
+
+                    await _host.SetPlayingAsync(info, ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                // ----------------------------------------------------------
+                //  Настройки
+                // ----------------------------------------------------------
+                case BridgeContract.Commands.SettingsGet:
+                    return _settings.Current;
+
+                case BridgeContract.Commands.SettingsSet:
+                {
+                    SettingsDto incoming = ReadSettings(req);
+                    await _settings.SaveAsync(incoming, ct).ConfigureAwait(false);
+                    return _settings.Current;
+                }
+
+                default:
+                    throw new MusicApiException(
+                        BridgeContract.ErrorCodes.BadRequest,
+                        "Неизвестная команда: " + (cmd ?? ""));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        //  Вспомогательное
+        // ------------------------------------------------------------------
+
+        private AppInfoDto BuildAppInfo()
+        {
+            SettingsDto s = _settings.Current ?? new SettingsDto();
+            CacheStatsDto stats = _cache.GetStats();
+
+            return new AppInfoDto
+            {
+                ProtocolVersion = BridgeContract.ProtocolVersion,
+                Version = typeof(BridgeDispatcher).Assembly.GetName().Version?.ToString() ?? "0.1.0",
+                Platform = _host.Platform ?? "",
+                OsVersion = Environment.OSVersion.ToString(),
+                CacheDir = AppPaths.CacheDir,
+                DownloadDir = EffectiveDownloadDir(s),
+                CacheSizeBytes = stats.TotalBytes,
+                Online = _host.IsOnline(),
+                AccountHint = ""
+            };
+        }
+
+        /// <summary>
+        /// Проставить флаги «уже в кэше» и «уже в библиотеке».
+        ///
+        /// Делается пачкой, а не по треку: 50 отдельных обращений к диску на
+        /// каждый список — это заметное подвисание прокрутки, особенно на
+        /// телефоне с медленной памятью.
+        /// </summary>
+        private async Task EnrichAsync(List<TrackDto> items, CancellationToken ct)
+        {
+            if (items == null || items.Count == 0) return;
+
+            var saved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                List<Track> library = await _library.ListTracksAsync("all", "added", ct).ConfigureAwait(false);
+                foreach (Track t in library)
+                    if (t != null && t.FileId != null) saved.Add(t.FileId);
+            }
+            catch (Exception ex)
+            {
+                // Библиотека может быть недоступна (первый запуск, битый файл).
+                // Это не повод ронять список из сети: флаги просто останутся
+                // false, а UI покажет кнопку «сохранить».
+                Log.Warn("IPC", "не удалось прочитать библиотеку: " + ex.Message);
+            }
+
+            foreach (TrackDto dto in items)
+            {
+                if (dto == null || dto.FileId == null) continue;
+
+                dto.IsCached = _cache.Contains(dto.FileId, dto.SizeBytes);
+                dto.IsSaved = saved.Contains(dto.FileId);
+            }
+        }
+
+        private int ClearAll(HashSet<string> keep)
+        {
+            int removed = _cache.TrimToLimit(1, keep);
+            Log.Info("CACHE", "полная очистка: удалено файлов " + removed + ", сохранено " + keep.Count);
+            return removed;
+        }
+
+        private string EffectiveDownloadDir(SettingsDto s)
+        {
+            if (s != null && !string.IsNullOrEmpty(s.DownloadDir))
+                return s.DownloadDir;
+
+            return AppPaths.DownloadsDir;
+        }
+
+        private void EmitChanged()
+        {
+            Emit(BridgeContract.Events.LibraryChanged, new Dictionary<string, object> { { "changed", true } });
+        }
+
+        private void Emit(string eventName, object data)
+        {
+            Action<string> handler = Outgoing;
+            if (handler == null) return;
+
+            try
+            {
+                string json = JsonSerializer.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "event", eventName },
+                        { "data", data }
+                    },
+                    DtoMapper.Json);
+
+                handler(json);
+            }
+            catch (Exception ex)
+            {
+                // Событие не должно ломать вызывающий код: подписчик — это UI,
+                // и его проблема не повод прерывать скачивание.
+                Log.Warn("IPC", "не удалось отправить событие " + eventName + ": " + ex.Message);
+            }
+        }
+
+        private static string Ok(string id, object data)
+        {
+            return JsonSerializer.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "id", id ?? "" },
+                    { "ok", true },
+                    { "data", data }
+                },
+                DtoMapper.Json);
+        }
+
+        private static string Fail(string id, string code, string message)
+        {
+            return JsonSerializer.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "id", id ?? "" },
+                    { "ok", false },
+                    { "error", new BridgeError(code, message) }
+                },
+                DtoMapper.Json);
+        }
+
+        // ------------------------------------------------------------------
+        //  Чтение полей запроса. Все методы терпимы к отсутствию поля:
+        //  UI может прислать неполный объект, и это не должно быть ошибкой
+        //  разбора — пусть лучше сработает значение по умолчанию.
+        // ------------------------------------------------------------------
+
+        private static string ReadString(JsonElement el, string name)
+        {
+            JsonElement v;
+            if (!el.TryGetProperty(name, out v)) return "";
+            if (v.ValueKind == JsonValueKind.String) return v.GetString() ?? "";
+            if (v.ValueKind == JsonValueKind.Number) return v.GetRawText();
+            return "";
+        }
+
+        private static int ReadInt(JsonElement el, string name, int fallback)
+        {
+            JsonElement v;
+            if (!el.TryGetProperty(name, out v)) return fallback;
+
+            if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n)) return n;
+
+            if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out int parsed)) return parsed;
+
+            return fallback;
+        }
+
+        private static bool ReadBool(JsonElement el, string name, bool fallback)
+        {
+            JsonElement v;
+            if (!el.TryGetProperty(name, out v)) return fallback;
+
+            if (v.ValueKind == JsonValueKind.True) return true;
+            if (v.ValueKind == JsonValueKind.False) return false;
+
+            return fallback;
+        }
+
+        /// <summary>
+        /// Отдельно от ReadInt: размер кэша в байтах легко переваливает за
+        /// int, и обрезка через TryGetInt32 молча превратила бы 4 ГБ в
+        /// отрицательное число.
+        /// </summary>
+        private static long ReadLong(JsonElement el, string name, long fallback)
+        {
+            JsonElement v;
+            if (!el.TryGetProperty(name, out v)) return fallback;
+
+            if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n)) return n;
+
+            if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), out long parsed)) return parsed;
+
+            return fallback;
+        }
+
+        private static double ReadDouble(JsonElement el, string name, double fallback)
+        {
+            JsonElement v;
+            if (!el.TryGetProperty(name, out v)) return fallback;
+
+            if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d)) return d;
+
+            if (v.ValueKind == JsonValueKind.String
+                && double.TryParse(v.GetString(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double parsed))
+                return parsed;
+
+            return fallback;
+        }
+
+        private static int ReadLimit(JsonElement el, int fallback)
+        {
+            int limit = ReadInt(el, "limit", fallback);
+
+            // Жёсткий потолок: UI не должен уметь попросить 100000 и
+            // положить и сервер, и парсер.
+            if (limit < 1) limit = 1;
+            if (limit > 200) limit = 200;
+
+            return limit;
+        }
+
+        private static int ReadOffset(JsonElement el)
+        {
+            int offset = ReadInt(el, "offset", 0);
+            return offset < 0 ? 0 : offset;
+        }
+
+        private static string RequireString(JsonElement el, string name)
+        {
+            string value = ReadString(el, name);
+
+            if (value.Length == 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Не указано поле " + name);
+
+            return value;
+        }
+
+        /// <summary>
+        /// Взять первое непустое из нескольких имён поля.
+        ///
+        /// Зачем: UI исторически называет id плейлиста то `id`, то
+        /// `playlistId` (в контракте — `playlistId`, а в api.js осталось
+        /// `id`). Строгий разбор ломал переименование и удаление плейлистов:
+        /// команда приходила, а диспетчер отвечал «не указано поле». Принимаем
+        /// оба имени — это дешевле, чем ловить рассинхрон в трёх местах.
+        /// </summary>
+        private static string RequireStringAny(JsonElement el, string firstName, string secondName)
+        {
+            string value = ReadString(el, firstName);
+            if (value.Length == 0) value = ReadString(el, secondName);
+
+            if (value.Length == 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest,
+                    "Не указано поле " + firstName);
+
+            return value;
+        }
+
+        private static string RequireKeyword(JsonElement el)
+        {
+            string keyword = RequireString(el, "keyword");
+
+            // Ключ жанра уходит в URL: пробел допустим (кодируется), а «/» и
+            // «?» — нет, иначе можно собрать произвольный путь на чужом
+            // сервере.
+            if (keyword.IndexOf('/') >= 0 || keyword.IndexOf('?') >= 0 || keyword.IndexOf('#') >= 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Недопустимый ключ жанра");
+
+            return keyword;
+        }
+
+        private static string RequireFileId(JsonElement el)
+        {
+            string fileId = ReadString(el, "fileId");
+
+            if (!IsFileId(fileId))
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Некорректный fileId");
+
+            return fileId;
+        }
+
+        /// <summary>
+        /// fileId — это 32 шестнадцатеричных символа. Проверка обязательна:
+        /// значение идёт и в URL, и в имя файла на диске.
+        /// </summary>
+        private static bool IsFileId(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 32) return false;
+
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsSafeUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+
+            return url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ValidateQuery(string query)
+        {
+            if (string.IsNullOrEmpty(query) || query.Trim().Length == 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Пустой поисковый запрос");
+
+            if (query.Length > 256)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Слишком длинный поисковый запрос");
+        }
+
+        private static Track ReadTrack(JsonElement el)
+        {
+            JsonElement src;
+            if (!el.TryGetProperty("track", out src)) src = el;
+
+            var track = new Track
+            {
+                FileId = ReadString(src, "fileId"),
+                TrackId = ReadInt(src, "trackId", 0),
+                Title = ReadString(src, "title"),
+                Artist = ReadString(src, "artist"),
+                ArtistId = ReadInt(src, "artistId", 0),
+                Album = ReadString(src, "album"),
+                DurationSeconds = ReadInt(src, "durationSeconds", 0),
+                SizeBytes = ReadInt(src, "sizeBytes", 0),
+                PlayCount = ReadInt(src, "playCount", 0),
+                IsHq = ReadBool(src, "isHq", false),
+                IsRestricted = ReadBool(src, "isRestricted", false),
+                CoverUrl = ReadString(src, "coverUrl"),
+                UrlId = ReadString(src, "urlId")
+            };
+
+            if (!track.IsValid)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Некорректный трек: нужен fileId из 32 hex");
+
+            return track;
+        }
+
+        private static List<Track> ReadTrackList(JsonElement el)
+        {
+            var result = new List<Track>();
+
+            JsonElement arr;
+            if (!el.TryGetProperty("tracks", out arr) || arr.ValueKind != JsonValueKind.Array)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Не передан список треков");
+
+            foreach (JsonElement item in arr.EnumerateArray())
+            {
+                try
+                {
+                    result.Add(ReadTrack(item));
+                }
+                catch (MusicApiException)
+                {
+                    // Один битый трек в пачке не должен отменять всю пачку:
+                    // остальные скачаются, а проблемный просто не попадёт в
+                    // очередь.
+                }
+            }
+
+            if (result.Count == 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "В списке нет валидных треков");
+
+            return result;
+        }
+
+        /// <summary>
+        /// Прочитать список треков для скачивания.
+        ///
+        /// UI присылает ДВА разных формата, и оба законны:
+        ///   * { tracks: [ {fileId, title, ...} ] } — когда трек уже есть на руках;
+        ///   * { fileIds: ["32hex", ...] }        — когда известен только id
+        ///                                          (кнопка «Скачать всё», повтор).
+        ///
+        /// Во втором случае метаданных нет, и их надо дотянуть: без названия
+        /// файл попадёт в кэш безымянным, а в папке экспорта будет
+        /// «Неизвестный исполнитель — Без названия». Поэтому идём в каталог
+        /// за метаданными, но не роняем всю пачку, если конкретный трек не
+        /// нашёлся: скачивание важнее красивого имени.
+        /// </summary>
+        private async Task<List<Track>> ReadTrackListAsync(JsonElement el, CancellationToken ct)
+        {
+            JsonElement arr;
+
+            if (el.TryGetProperty("tracks", out arr) && arr.ValueKind == JsonValueKind.Array)
+                return ReadTrackList(el);
+
+            if (!el.TryGetProperty("fileIds", out arr) || arr.ValueKind != JsonValueKind.Array)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest,
+                    "Не передан список треков (нужен tracks или fileIds)");
+
+            var result = new List<Track>();
+
+            foreach (JsonElement item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String) continue;
+
+                string fileId = item.GetString() ?? "";
+                if (!IsFileId(fileId)) continue;
+
+                Track track = null;
+
+                try
+                {
+                    track = await _catalog.GetTrackAsync(fileId, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // Сеть могла отвалиться ровно сейчас. Скачивание от этого
+                    // не зависит: файл тянется с moosic напрямую, метаданные
+                    // нужны только для имени. Идём дальше с минимумом.
+                    Log.Warn("DL", "нет метаданных для " + fileId + ": " + ex.Message);
+                }
+
+                if (track == null || !track.IsValid)
+                    track = new Track { FileId = fileId };
+
+                result.Add(track);
+            }
+
+            if (result.Count == 0)
+                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "В списке нет валидных fileId");
+
+            return result;
+        }
+
+        private static SettingsDto ReadSettings(JsonElement el)
+        {
+            JsonElement src;
+            if (!el.TryGetProperty("settings", out src)) src = el;
+
+            var s = new SettingsDto
+            {
+                CacheLimitBytes = ReadLong(src, "cacheLimitBytes", 0),
+                DownloadDir = ReadString(src, "downloadDir"),
+                OrganizeByArtist = ReadBool(src, "organizeByArtist", true),
+                PreferHq = ReadBool(src, "preferHq", true),
+                MaxParallelDownloads = ReadInt(src, "maxParallelDownloads", 3),
+                Theme = ReadString(src, "theme"),
+                Language = ReadString(src, "language"),
+                // UI присылает 0..1. Значение по умолчанию — 0.8, а не 80:
+                // перепутанная шкала даёт либо тишину, либо громкость 8000 %.
+                Volume = ReadDouble(src, "volume", 0.8)
+            };
+
+            return s;
+        }
+
+        private static bool IsDiskFull(IOException ex)
+        {
+            // 112 (ERROR_DISK_FULL) и 39 (ERROR_HANDLE_DISK_FULL) на Windows,
+            // ENOSPC на Linux/Android приходит как 28.
+            int code = ex.HResult & 0xFFFF;
+            return code == 112 || code == 39 || code == 28;
+        }
+    }
+}

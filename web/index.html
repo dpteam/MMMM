@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="MMMM — клиент Музыки Mail.Ru: каталог, поиск, кэш и офлайн-плеер.">
+  <title>MMMM — Music</title>
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!--
+    Один экран на Windows и Android. Платформа различается только мостом
+    (js/bridge.js), поэтому в разметке нет ни одного платформенного хака.
+  -->
+  <div class="app" id="app">
+
+    <header class="topbar">
+      <button class="icon-btn topbar__menu" id="btn-menu" data-action="nav-toggle"
+              aria-label="Меню" data-i18n-aria="nav.menu" aria-expanded="false" aria-controls="sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16"/>
+        </svg>
+      </button>
+
+      <button class="brand" data-action="nav" data-view="genres" aria-label="MMMM">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V6l10-2v12"/>
+            <circle cx="6.5" cy="18" r="2.5"/>
+            <circle cx="16.5" cy="16" r="2.5"/>
+          </svg>
+        </span>
+        <span class="brand__name">MMMM</span>
+      </button>
+
+      <div class="searchbox" id="searchbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6"/>
+          <path d="M20 20l-4.2-4.2"/>
+        </svg>
+        <input id="search-input" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Поиск треков, исполнителей" data-i18n-aria="nav.search" aria-label="Поиск">
+        <button class="searchbox__clear" id="search-clear" data-action="search-clear"
+                aria-label="Очистить поиск" data-i18n-aria="search.clear">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" aria-hidden="true">
+            <path d="M7 7l10 10M17 7L7 17"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="topbar__right">
+        <button class="icon-btn" id="btn-theme" data-action="toggle-theme" aria-label="Тема"
+                data-i18n-aria="settings.theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>
+          </svg>
+        </button>
+        <button class="icon-btn" data-action="nav" data-view="settings" aria-label="Настройки"
+                data-i18n-aria="nav.settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09A1.7 1.7 0 0 0 20.96 10H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <aside class="sidebar" id="sidebar" aria-label="Навигация" data-i18n-aria="nav.label">
+      <nav class="nav">
+        <div class="nav__label" data-i18n="nav.section.catalog">Каталог</div>
+        <button class="nav__item" data-action="nav" data-view="genres" data-nav="genres">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.6"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.6"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.6"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.6"/>
+          </svg>
+          <span data-i18n="nav.genres">Жанры</span>
+        </button>
+
+        <div class="nav__label" data-i18n="nav.section.mine">Моя музыка</div>
+        <button class="nav__item" data-action="nav" data-view="search" data-nav="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6"/>
+            <path d="M20 20l-4.2-4.2"/>
+          </svg>
+          <span data-i18n="nav.search">Поиск</span>
+        </button>
+        <button class="nav__item" data-action="nav" data-view="library" data-nav="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="4" height="16" rx="1.4"/>
+            <rect x="9" y="4" width="4" height="16" rx="1.4"/>
+            <path d="M16.4 5.6l3.9 1.1v12.6l-3.9-1.1z"/>
+          </svg>
+          <span data-i18n="nav.library">Библиотека</span>
+        </button>
+        <button class="nav__item" data-action="nav" data-view="playlists" data-nav="playlists">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h11M4 11h11M4 16h7"/>
+            <circle cx="17" cy="16.5" r="2.5"/>
+            <path d="M19.5 16.5V8l2 1"/>
+          </svg>
+          <span data-i18n="nav.playlists">Плейлисты</span>
+        </button>
+        <button class="nav__item" data-action="nav" data-view="downloads" data-nav="downloads">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v10"/>
+            <path d="M8 11l4 4 4-4"/>
+            <path d="M5 19h14"/>
+          </svg>
+          <span data-i18n="nav.downloads">Загрузки</span>
+          <span class="nav__badge" id="nav-dl-badge" hidden></span>
+        </button>
+
+        <div class="nav__label" data-i18n="nav.section.app">Приложение</div>
+        <button class="nav__item" data-action="nav" data-view="settings" data-nav="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M4 12a8 8 0 0 1 .2-1.8l-1.5-1.1 2-3.4 1.8.7A8 8 0 0 1 9 5.2L9.3 3h5.4L15 5.2a8 8 0 0 1 2.5 1.2l1.8-.7 2 3.4-1.5 1.1A8 8 0 0 1 20 12a8 8 0 0 1-.2 1.8l1.5 1.1-2 3.4-1.8-.7a8 8 0 0 1-2.5 1.2L14.7 21H9.3L9 18.8a8 8 0 0 1-2.5-1.2l-1.8.7-2-3.4 1.5-1.1A8 8 0 0 1 4 12z"/>
+          </svg>
+          <span data-i18n="nav.settings">Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar__foot">
+        <div class="sidebar__status">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="app-version">MMMM</span>
+        </div>
+        <div id="app-platform" class="faint"></div>
+      </div>
+    </aside>
+
+    <main class="main" id="view" tabindex="-1" aria-live="polite"></main>
+
+    <footer class="player" id="player" aria-label="Плеер" data-i18n-aria="player.label">
+      <div class="player__now">
+        <div class="player__cover cover" id="pl-cover">
+          <img id="pl-cover-img" alt="" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V6l10-2v12"/>
+            <circle cx="6.5" cy="18" r="2.5"/>
+            <circle cx="16.5" cy="16" r="2.5"/>
+          </svg>
+        </div>
+        <div class="player__meta">
+          <div class="player__title" id="pl-title">—</div>
+          <div class="player__artist" id="pl-artist"></div>
+        </div>
+      </div>
+
+      <div class="player__center">
+        <div class="player__buttons">
+          <button class="icon-btn" id="pl-shuffle" aria-label="Перемешать" data-i18n-aria="player.shuffle" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 3h5v5"/>
+              <path d="M4 20L21 3"/>
+              <path d="M21 16v5h-5"/>
+              <path d="M15 15l6 6"/>
+              <path d="M4 4l5 5"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="pl-prev" aria-label="Предыдущий трек" data-i18n-aria="player.prev">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7 5h2v14H7zM19 5v14l-9-7z"/>
+            </svg>
+          </button>
+          <button class="player__play" id="pl-play" aria-label="Играть" data-i18n-aria="track.play">
+            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.5v13l11-6.5z"/>
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="pl-next" aria-label="Следующий трек" data-i18n-aria="player.next">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M15 5h2v14h-2zM5 5v14l9-7z"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="pl-repeat" aria-label="Повтор" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 2l4 4-4 4"/>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+              <path d="M7 22l-4-4 4-4"/>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span class="repeat-one" id="pl-repeat-one" hidden>1</span>
+          </button>
+        </div>
+
+        <div class="player__progress">
+          <span class="player__time" id="pl-cur">0:00</span>
+          <input class="range" id="pl-seek" type="range" min="0" max="1000" value="0"
+                 step="1" aria-label="Позиция трека" data-i18n-aria="player.position">
+          <span class="player__time" id="pl-dur">0:00</span>
+        </div>
+      </div>
+
+      <div class="player__side">
+        <!--
+          Сердечко и загрузка — прямо в плеере.
+
+          Причина: чтобы сохранить трек или скачать его, раньше нужно было
+          найти строку в списке и открыть «…». Но человек слушает трек и
+          именно в этот момент решает «оставить себе». Действие должно быть
+          там, где взгляд.
+
+          Кнопки работают и как индикатор: сердечко залито, если трек уже
+          в библиотеке; стрелка меняется на галочку, если файл скачан.
+        -->
+        <button class="icon-btn" id="pl-save" aria-label="В библиотеку"
+                data-i18n-aria="player.save" aria-pressed="false">
+          <svg class="ic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20s-7-4.4-7-9.3A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7 3.7C19 15.6 12 20 12 20z"/>
+          </svg>
+          <svg class="ic-on" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 20s-7-4.4-7-9.3A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7 3.7C19 15.6 12 20 12 20z"/>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="pl-download" aria-label="Скачать"
+                data-i18n-aria="player.download">
+          <svg class="ic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v10"/>
+            <path d="M8 11l4 4 4-4"/>
+            <path d="M5 19h14"/>
+          </svg>
+          <svg class="ic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 13l4 4L19 7"/>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="pl-more" aria-label="Ещё" data-i18n-aria="player.more">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.7"/>
+            <circle cx="12" cy="12" r="1.7"/>
+            <circle cx="19" cy="12" r="1.7"/>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="pl-queue" aria-label="Очередь" data-i18n-aria="player.queue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h16M4 11h10M4 16h10"/>
+            <circle cx="18" cy="16.5" r="2.2"/>
+            <path d="M20.2 16.5V9l1.8.9"/>
+          </svg>
+        </button>
+        <div class="volume">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5L6 9H3v6h3l5 4z"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+            <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
+          </svg>
+          <input class="range" id="pl-vol" type="range" min="0" max="100" value="80"
+                 step="1" aria-label="Громкость" data-i18n-aria="player.volume">
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <!-- Классические скрипты: порядок важен, app.js стартует последним. -->
+  <script src="js/bridge.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
