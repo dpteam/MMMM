@@ -44,8 +44,11 @@ jobs:
           # Путь не хардкодим: он зависит от TFM и конфигурации и уже один раз
           # разошёлся (workflow ждал net10.0-windows, а сборка даёт
           # net10.0-windows10.0.17763.0\Release). Ищем файл.
+          # Release — первым: если в рабочем каталоге остались обе сборки,
+          # проверять надо ту, которую CI только что собрал.
           $exe = Get-ChildItem -Path "bin\MMMM.Desktop" -Recurse -Filter "MMMM.exe" |
                  Where-Object { $_.FullName -notmatch '\\win-x64\\' } |
+                 Sort-Object { if ($_.FullName -match '\\Release\\') { 0 } else { 1 } } |
                  Select-Object -First 1
 
           if (-not $exe) { throw "MMMM.exe not produced" }
