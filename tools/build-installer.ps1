@@ -1,4 +1,4 @@
-# build-installer.ps1 - build the Windows installer with Inno Setup.
+﻿# build-installer.ps1 - build the Windows installer with Inno Setup.
 #
 # Why this script exists instead of a bare ISCC call:
 #   * Inno Setup needs a flat payload folder; dotnet publish output is spread
