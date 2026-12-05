@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
     MMMM.Android — телефон.
@@ -26,8 +26,8 @@
       сборку с изменениями. 0.1.0 -> 1, 0.1.1 -> 2 и так далее.
       ApplicationDisplayVersion — то, что видит человек.
     -->
-    <ApplicationVersion>7</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.4-alpha</ApplicationDisplayVersion>
+    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.5-alpha</ApplicationDisplayVersion>
 
     <AssemblyName>MMMM.Droid</AssemblyName>
     <RootNamespace>MMMM.Droid</RootNamespace>
@@ -52,6 +52,28 @@
       «пакет повреждён». v1 и v2 не стоят ничего и снимают этот класс отказов.
     -->
     <AndroidApkSignerAdditionalArguments>--v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true</AndroidApkSignerAdditionalArguments>
+
+    <!--
+      Ключ подписи — в репозитории, а не автогенерируемый.
+
+      Почему: без явного ключа .NET Android подписывает APK локальным
+      debug.keystore, а на каждом чистом CI-агенте он создаётся заново. В итоге
+      каждый релиз был подписан НОВЫМ ключом, и телефон отказывался обновлять
+      приложение поверх предыдущего:
+        INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match
+      Альфа-тестеру приходилось удалять приложение (и терять скачанное) перед
+      каждым обновлением. Один и тот же ключ делает обновления «поверх»
+      возможными.
+
+      Пароль лежит рядом в открытом виде осознанно: это не ключ Google Play, а
+      ключ альфа-сборок, которые и так публикуются публично. Секрет здесь
+      защищал бы только от самого себя.
+    -->
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>..\..\assets\signing\mmmm.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>mmmm</AndroidSigningKeyAlias>
+    <AndroidSigningKeyPass>mmmm-alpha</AndroidSigningKeyPass>
+    <AndroidSigningStorePass>mmmm-alpha</AndroidSigningStorePass>
 
     <!--
       PublishTrimmed=false: TrimMode ниже не читается, пока обрезка выключена,

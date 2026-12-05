@@ -39,7 +39,7 @@ Write-Host "------------------------------------------------------------------"
 # --- version ---------------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    # Directory.Build.props: <Version>0.1.4-alpha</Version>.
+    # Directory.Build.props: <Version>0.1.5-alpha</Version>.
     # Для установщика нужен числовой вид без суффикса: "0.1.2".
     $props = Join-Path $RepoRoot 'Directory.Build.props'
     $raw = Select-String -Path $props -Pattern '<Version>([^<]+)</Version>' |
