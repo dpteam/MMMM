@@ -263,6 +263,11 @@
   function showError(err) {
     var code = (err && err.code) || 'unknown';
     UI.data.error = { code: code, message: (err && err.message) || '' };
+
+    // Фатал не должен оставлять за собой старую историю: «назад» с него
+    // иначе вернёт на экран, который уже не работает.
+    navStack = [{ view: 'error', params: {} }];
+
     AppState.set({ view: 'error' });
     UI.setNav('');
     UI.render();
@@ -285,6 +290,34 @@
      drawer), и только потом уходим с экрана. Иначе «назад» из модалки
      уносит на предыдущий экран, и человек теряет контекст.
      ------------------------------------------------------------------- */
+
+  /* Стек навигации: последний элемент — текущий экран.
+     Раньше «назад» всегда вёл в «Жанры», поэтому из поиска или
+     библиотеки человек терял контекст: открыл артиста из поиска, нажал
+     «назад» — и оказался в жанрах. params — те же, что принимает navigate. */
+  var navStack = [{ view: 'genres', params: {} }];
+
+  /* Экраны верхнего уровня: открываются из сайдбара и начинают новую
+     «ветку». Возврат с них — в «Жанры», а не закрытие приложения. */
+  var TOP_LEVEL = {
+    genres: 1, search: 1, library: 1, playlists: 1,
+    downloads: 1, settings: 1, error: 1
+  };
+
+  function sameParams(a, b) {
+    a = a || {};
+    b = b || {};
+
+    var ka = Object.keys(a);
+    var kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+
+    for (var i = 0; i < ka.length; i++) {
+      if (String(a[ka[i]]) !== String(b[ka[i]])) return false;
+    }
+    return true;
+  }
+
   function handleBack() {
     // 1. Открытая модалка — закрыть её.
     var modal = document.querySelector('.modal');
@@ -300,22 +333,17 @@
       return true;
     }
 
-    // 3. Экран-потомок — вернуться к родителю.
-    var view = AppState.get().view;
-
-    if (view === 'genre' || view === 'playlist' || view === 'artist') {
-      navigate('genres');
+    // 3. Стек экранов: шаг назад.
+    if (navStack.length > 1) {
+      navStack.pop();
+      var prev = navStack[navStack.length - 1];
+      navigate(prev.view, prev.params, { back: true });
       return true;
     }
 
-    if (view === 'localPlaylist') {
-      navigate('playlists');
-      return true;
-    }
-
-    // 4. Верхний уровень (или неизвестный экран) — пусть платформа
-    //    закрывает приложение. Возвращать здесь true нельзя: тогда
-    //    «назад» на главном экране просто ничего бы не делал.
+    // 4. Верхний уровень — пусть платформа закрывает приложение.
+    //    Возвращать здесь true нельзя: тогда «назад» на главном экране
+    //    просто ничего бы не делал.
     return false;
   }
 
@@ -327,11 +355,40 @@
 
   var GENRE_LIMIT = 50;
 
-  function navigate(view, params) {
+  // Счётчик запросов жанра: ответ устаревшего запроса не должен менять
+  // состояние текущего экрана.
+  var genreSeq = 0;
+
+  function navigate(view, params, opts) {
     params = params || {};
+    opts = opts || {};
     closeDrawer();
 
+    // opts.back=true — вызов из handleBack: запись уже снята со стека,
+    // второй раз пушить её нельзя, иначе «назад» начнёт ходить по кругу.
+    if (!opts.back) {
+      if (TOP_LEVEL[view]) {
+        // Верхний уровень начинает новую ветку. Так сайдбар и поиск не
+        // растят историю на каждый символ, а «назад» с любого раздела
+        // ведёт в «Жанры», а не закрывает приложение.
+        navStack = [{ view: 'genres', params: {} }];
+        if (view !== 'genres') navStack.push({ view: view, params: params });
+      } else {
+        var top = navStack[navStack.length - 1];
+
+        // Повторный клик по тому же экрану не плодит записи. Другой жанр
+        // или другой артист — это уже переход, его пушим.
+        if (!top || top.view !== view || !sameParams(top.params, params)) {
+          navStack.push({ view: view, params: params });
+        }
+      }
+    }
+
     AppState.set({ view: view });
+
+    // Подсветка сайдбара — по корню ветки, а не по текущему экрану:
+    // артист, открытый из поиска, должен подсвечивать «Поиск».
+    var rootView = navStack.length > 1 ? navStack[1].view : view;
 
     var navMap = {
       genre: 'genres',
@@ -339,7 +396,7 @@
       artist: 'genres',
       localPlaylist: 'playlists'
     };
-    UI.setNav(navMap[view] || view);
+    UI.setNav(navMap[rootView] || rootView);
 
     var main = document.getElementById('view');
     if (main) main.scrollTop = 0;
@@ -491,6 +548,13 @@
     var tab = g.tab;
     var offset = g.offset;
 
+    // Номер запроса: ответ устаревшего запроса не должен трогать состояние
+    // текущего экрана. Раньше проверка была только в try, а catch/finally
+    // писали в общий объект: ошибка старой вкладки показывалась на новой,
+    // а её finally снимал loading и рисовал «Здесь пусто», пока актуальный
+    // запрос ещё летел.
+    var seq = ++genreSeq;
+
     try {
       var res;
       if (tab === 'tracks') {
@@ -504,6 +568,7 @@
       }
 
       // Пока грузили, пользователь ушёл на другой жанр или вкладку.
+      if (seq !== genreSeq) return;
       if (UI.data.genre.keyword !== keyword || UI.data.genre.tab !== tab) return;
 
       var items = (res && res.items) || [];
@@ -527,15 +592,50 @@
       // Успех снимает прошлую ошибку: иначе экран останется с «Повторить»
       // даже когда данные уже пришли.
       g.loadError = null;
+
+      // Пустые треки при непустых плейлистах — обычное дело у «мёртвых»
+      // тегов (lofi, relax, hiphop…). Показывать «Здесь пусто» и советовать
+      // другой жанр нечестно: контент в жанре есть, просто в другой вкладке.
+      if (reset && tab === 'tracks' && items.length === 0 && !demo) {
+        probeGenrePlaylists(keyword, seq);
+      }
     } catch (e) {
+      if (seq !== genreSeq) return;
+      if (UI.data.genre.keyword !== keyword || UI.data.genre.tab !== tab) return;
+
       // Запоминаем ошибку для экрана, а не только для тоста. Тост живёт три
       // секунды, а человек, у которого нет сети, видел «Здесь пусто.
       // Попробуйте другой жанр» — и шёл искать причину не там.
       g.loadError = errorText(e);
       g.hasMore = false;
     } finally {
+      if (seq !== genreSeq) return;
       g.loading = false;
       if (AppState.get().view === 'genre') UI.render({ keepScroll: !reset });
+    }
+  }
+
+  /// Один тихий запрос: есть ли в жанре плейлисты. Если есть, а треков нет,
+  /// переключаемся на вкладку «Плейлисты» — иначе экран врёт «пусто».
+  async function probeGenrePlaylists(keyword, seq) {
+    try {
+      var res = await api.genrePlaylists({ keyword: keyword, limit: 1, offset: 0 });
+
+      // Пока проверяли, человек мог уйти с экрана или сменить вкладку.
+      if (seq !== genreSeq) return;
+      if (UI.data.genre.keyword !== keyword) return;
+      if (UI.data.genre.tab !== 'tracks') return;
+      if (!res || !res.items || !res.items.length) return;
+
+      UI.data.genre.tab = 'playlists';
+      UI.data.genre.items = [];
+      UI.data.genre.offset = 0;
+      UI.data.genre.hasMore = false;
+      UI.data.genre.loadError = null;
+
+      loadGenrePage(true);
+    } catch (e) {
+      // Проверка необязательная: не вышло — остаёмся на «треках».
     }
   }
 
@@ -546,6 +646,7 @@
     p.items = [];
     p.offset = 0;
     p.hasMore = false;
+    p.loadError = null;
     p.loading = true;
     UI.render();
 
@@ -575,6 +676,9 @@
       await loadPlaylistPage(true);
     } catch (e) {
       UI.toast(errorText(e), 'error');
+      // Экран обязан сказать «не загрузилось», а не «здесь пусто»: иначе
+      // человек без сети видит пустой плейлист и думает, что треки пропали.
+      p.loadError = errorText(e);
       p.loading = false;
       UI.render();
     }
@@ -608,8 +712,10 @@
       }
       if (!items.length) p.hasMore = false;
       AppState.set({ tracks: p.items.slice() });
+      p.loadError = null;
     } catch (e) {
       UI.toast(errorText(e), 'error');
+      p.loadError = errorText(e);
       p.hasMore = false;
     } finally {
       p.loading = false;
@@ -624,6 +730,7 @@
     a.items = [];
     a.offset = 0;
     a.hasMore = false;
+    a.loadError = null;
     a.loading = true;
     UI.render();
 
@@ -651,6 +758,7 @@
       await loadArtistPage(true);
     } catch (e) {
       UI.toast(errorText(e), 'error');
+      a.loadError = errorText(e);
       a.loading = false;
       UI.render();
     }
@@ -684,8 +792,10 @@
       }
       if (!items.length) a.hasMore = false;
       AppState.set({ tracks: a.items.slice() });
+      a.loadError = null;
     } catch (e) {
       UI.toast(errorText(e), 'error');
+      a.loadError = errorText(e);
       a.hasMore = false;
     } finally {
       a.loading = false;
@@ -1639,6 +1749,12 @@
 
   function bindGlobalActions() {
     document.addEventListener('click', function (e) {
+      // Клик уже обработан внутри #view: ui.js останавливает всплытие, но
+      // старые WebView могут его не поддержать. Без этой проверки «Назад»
+      // срабатывал дважды: к моменту всплытия кнопка уже вне #view, потому
+      // что обработчик действия успел перерисовать экран.
+      if (e.__mmmmHandled) return;
+
       var el = e.target.closest('[data-action]');
       if (!el) return;
       // Клики внутри #view уже обработаны ui.js — не дублируем.
@@ -1660,7 +1776,10 @@
           toggleTheme();
           break;
         case 'back':
-          navigate('genres');
+          // Единая точка: тот же обработчик, что и системная «назад»
+          // на Android. Иначе кнопка в шапке и кнопка телефона ведут
+          // в разные места — классическая рассинхронизация.
+          handleBack();
           break;
         default:
           break;
@@ -1770,6 +1889,9 @@
         g.items = [];
         g.offset = 0;
         g.hasMore = false;
+        // Ошибка прошлой вкладки не должна остаться на новой: иначе
+        // «Повторить» от одного запроса висит над другим.
+        g.loadError = null;
         loadGenrePage(true);
       },
       'open-playlist': function (ds, el) {
@@ -1788,10 +1910,7 @@
         else if (view === 'artist') loadArtistPage(false);
       },
       back: function () {
-        var view = AppState.get().view;
-        if (view === 'localPlaylist') navigate('playlists');
-        else if (view === 'genre' || view === 'playlist' || view === 'artist') navigate('genres');
-        else navigate('genres');
+        handleBack();
       },
       'play-all': function () {
         var view = AppState.get().view;
@@ -1959,6 +2078,14 @@
       },
       'retry-genres': function () {
         loadGenres();
+      },
+      // Экран плейлиста/артиста тоже умеет ошибаться сетью — «Повторить»
+      // должна работать так же, как у жанров.
+      'retry-playlist': function () {
+        loadPlaylistPage(true);
+      },
+      'retry-artist': function () {
+        loadArtistPage(true);
       }
     };
   }

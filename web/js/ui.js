@@ -181,7 +181,10 @@
   function errorHtml(text, retryAction) {
     return '<div class="empty">' +
       '<div class="empty__icon">' + I.warn + '</div>' +
-      '<div class="empty__title">' + esc(T('error.title')) + '</div>' +
+      // Заголовок именно «не удалось загрузить»: раньше здесь стояло
+      // «Не удалось запустить приложение», и при обрыве сети на экране
+      // жанра человек читал, что приложение не запустилось.
+      '<div class="empty__title">' + esc(T('error.loadFailed', T('error.title'))) + '</div>' +
       '<div>' + esc(text || T('error.unknown')) + '</div>' +
       '<button class="btn btn--primary btn--sm" data-action="' + esc(retryAction || 'retry') + '" ' +
       'style="margin-top:16px">' + esc(T('error.retry')) + '</button>' +
@@ -364,7 +367,11 @@
     if (g.loading && !g.items.length) {
       body = g.tab === 'tracks' ? skeletonRows(8) : skeletonCards(8);
     } else if (!g.items.length) {
-      body = listStateHtml(g, T('empty.title'), T('empty.hint'), I.empty, 'retry-genre');
+      // Свой текст на каждую вкладку. Общий «Здесь пусто. Попробуйте другой
+      // жанр» врал: у половины «мёртвых» тегов контент есть, просто в
+      // другой вкладке.
+      var emptyHint = T('genre.empty.' + g.tab, T('empty.hint'));
+      body = listStateHtml(g, T('empty.title'), emptyHint, I.empty, 'retry-genre');
     } else if (g.tab === 'tracks') {
       body = trackList(g.items);
     } else if (g.tab === 'albums' || g.tab === 'playlists') {
@@ -436,7 +443,7 @@
 
     var body;
     if (p.loading && !p.items.length) body = skeletonRows(10);
-    else if (!p.items.length) body = emptyHtml(T('empty.title'), T('playlist.empty'));
+    else if (!p.items.length) body = listStateHtml(p, T('empty.title'), T('playlist.empty'), I.empty, 'retry-playlist');
     else body = trackList(p.items);
 
     var more = p.hasMore
@@ -467,7 +474,7 @@
 
     var body;
     if (a.loading && !a.items.length) body = skeletonRows(8);
-    else if (!a.items.length) body = emptyHtml(T('empty.title'), T('artist.empty'));
+    else if (!a.items.length) body = listStateHtml(a, T('empty.title'), T('artist.empty'), I.empty, 'retry-artist');
     else body = trackList(a.items);
 
     return '<section class="view">' + backRow() + head + body + '</section>';
@@ -1112,6 +1119,16 @@
     var el = e.target.closest('[data-action]');
     if (!el || !root.contains(el)) return;
     var action = el.getAttribute('data-action');
+
+    // Останавливаем всплытие: обработчик действия может ПЕРЕРИСОВАТЬ #view
+    // (например, «Назад» заменяет экран целиком). Тогда к моменту всплытия
+    // до document кликнутая кнопка уже не лежит в #view, и глобальный
+    // обработчик в app.js считает клик «чужим» и вызывает действие второй
+    // раз. Именно из-за этого «Назад» прыгал на два уровня: из pop уводил
+    // в «Жанры» вместо Rock.
+    if (e.stopPropagation) e.stopPropagation();
+    try { e.__mmmmHandled = true; } catch (err) { /* старый WebView */ }
+
     if (action === 'play') {
       // Строка трека: play обрабатывается отдельно, чтобы взять индекс.
       var row = el.closest('.track');

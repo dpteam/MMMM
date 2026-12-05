@@ -304,14 +304,14 @@ namespace MMMM.Core.Ipc
                 // ----------------------------------------------------------
                 case BridgeContract.Commands.PlaylistGet:
                 {
-                    string playlistId = RequireString(req, "id");
+                    string playlistId = RequireString(req, "playlistId");
                     Playlist p = await _catalog.GetPlaylistAsync(playlistId, ct).ConfigureAwait(false);
                     return DtoMapper.ToDto(p);
                 }
 
                 case BridgeContract.Commands.PlaylistTracks:
                 {
-                    string playlistId = RequireString(req, "id");
+                    string playlistId = RequireString(req, "playlistId");
                     Page<Track> page = await _catalog
                         .GetPlaylistTracksAsync(playlistId, ReadLimit(req, 100), ReadOffset(req), ct)
                         .ConfigureAwait(false);
@@ -464,7 +464,7 @@ namespace MMMM.Core.Ipc
 
                 case BridgeContract.Commands.LocalPlaylistRename:
                 {
-                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string playlistId = RequireString(req, "playlistId");
                     string name = ReadString(req, "name");
                     await _library.RenamePlaylistAsync(playlistId, name, ct).ConfigureAwait(false);
                     return null;
@@ -472,14 +472,14 @@ namespace MMMM.Core.Ipc
 
                 case BridgeContract.Commands.LocalPlaylistDelete:
                 {
-                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string playlistId = RequireString(req, "playlistId");
                     await _library.DeletePlaylistAsync(playlistId, ct).ConfigureAwait(false);
                     return null;
                 }
 
                 case BridgeContract.Commands.LocalPlaylistAddTrack:
                 {
-                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string playlistId = RequireString(req, "playlistId");
 
                     // Принимаем и объект трека, и голый fileId.
                     //
@@ -498,7 +498,7 @@ namespace MMMM.Core.Ipc
 
                 case BridgeContract.Commands.LocalPlaylistRemoveTrack:
                 {
-                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string playlistId = RequireString(req, "playlistId");
                     string fileId = RequireFileId(req);
                     await _library.RemoveFromPlaylistAsync(playlistId, fileId, ct).ConfigureAwait(false);
                     return null;
@@ -506,7 +506,7 @@ namespace MMMM.Core.Ipc
 
                 case BridgeContract.Commands.LocalPlaylistTracks:
                 {
-                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    string playlistId = RequireString(req, "playlistId");
                     List<Track> tracks = await _library.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false);
                     List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
                     await EnrichAsync(dto, ct).ConfigureAwait(false);
@@ -888,27 +888,6 @@ namespace MMMM.Core.Ipc
 
             if (value.Length == 0)
                 throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "Не указано поле " + name);
-
-            return value;
-        }
-
-        /// <summary>
-        /// Взять первое непустое из нескольких имён поля.
-        ///
-        /// Зачем: UI исторически называет id плейлиста то `id`, то
-        /// `playlistId` (в контракте — `playlistId`, а в api.js осталось
-        /// `id`). Строгий разбор ломал переименование и удаление плейлистов:
-        /// команда приходила, а диспетчер отвечал «не указано поле». Принимаем
-        /// оба имени — это дешевле, чем ловить рассинхрон в трёх местах.
-        /// </summary>
-        private static string RequireStringAny(JsonElement el, string firstName, string secondName)
-        {
-            string value = ReadString(el, firstName);
-            if (value.Length == 0) value = ReadString(el, secondName);
-
-            if (value.Length == 0)
-                throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest,
-                    "Не указано поле " + firstName);
 
             return value;
         }

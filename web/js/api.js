@@ -129,11 +129,21 @@
     },
 
     /* --- плейлисты и треки --- */
-    playlistGet: function (id) { return call(CMD.PLAYLIST_GET, { id: id }); },
+    //
+    // ВАЖНО: параметр называется playlistId, а не id.
+    //
+    // "id" в протоколе моста занят идентификатором самого запроса:
+    // bridge.js собирает { cmd, id } и затем перезаписывает id своим
+    // порядковым номером. Любой параметр с именем id молча превращался в
+    // "r17", и C# получал его вместо реального значения. Из-за этого
+    // открытие альбома/плейлиста падало с "Invalid parameter: playlist_id",
+    // а переименование и удаление локального плейлиста молча ничего не
+    // делали. Имена параметров в этом файле не должны совпадать с cmd/id.
+    playlistGet: function (id) { return call(CMD.PLAYLIST_GET, { playlistId: id }); },
     playlistTracks: function (p) {
       p = p || {};
       return call(CMD.PLAYLIST_TRACKS, {
-        id: p.id,
+        playlistId: p.id,
         limit: p.limit || 50,
         offset: p.offset || 0
       });
@@ -172,27 +182,29 @@
     libraryRemove: function (fileId) { return value(CMD.LIBRARY_REMOVE, { fileId: fileId }); },
     libraryHas: function (fileId) { return call(CMD.LIBRARY_HAS, { fileId: fileId }); },
 
-    /* --- локальные плейлисты (id — строковый идентификатор плейлиста) --- */
+    /* --- локальные плейлисты (playlistId — строковый идентификатор плейлиста) --- */
+    //
+    // Здесь тоже playlistId, а не id: см. комментарий у playlistGet выше.
     localPlaylistsList: function () { return call(CMD.PLAYLISTS_LIST); },
     localPlaylistCreate: function (name) { return call(CMD.PLAYLISTS_CREATE, { name: name }); },
     localPlaylistRename: function (id, name) {
-      return value(CMD.PLAYLISTS_RENAME, { id: id, name: name });
+      return value(CMD.PLAYLISTS_RENAME, { playlistId: id, name: name });
     },
-    localPlaylistDelete: function (id) { return value(CMD.PLAYLISTS_DELETE, { id: id }); },
+    localPlaylistDelete: function (id) { return value(CMD.PLAYLISTS_DELETE, { playlistId: id }); },
     // Передаём объект трека, а не только fileId: метаданные сохраняются в
     // плейлисте снимком. Иначе трек, добавленный из жанра/поиска (его нет в
     // библиотеке), при открытии плейлиста исчезал — показывалась пустота.
     localPlaylistAddTrack: function (id, track) {
-      return value(CMD.PLAYLISTS_ADD_TRACK, { id: id, track: track });
+      return value(CMD.PLAYLISTS_ADD_TRACK, { playlistId: id, track: track });
     },
     localPlaylistRemoveTrack: function (id, fileId) {
-      return value(CMD.PLAYLISTS_REMOVE_TRACK, { id: id, fileId: fileId });
+      return value(CMD.PLAYLISTS_REMOVE_TRACK, { playlistId: id, fileId: fileId });
     },
 
     // Треки локального плейлиста. Отдельная команда: id вида "p_<guid>"
     // на mail.ru не существует, и playlist.tracks для него даёт 404.
     localPlaylistTracks: function (id) {
-      return call(CMD.PLAYLISTS_TRACKS, { id: id });
+      return call(CMD.PLAYLISTS_TRACKS, { playlistId: id });
     },
 
     /* --- загрузки и кэш --- */

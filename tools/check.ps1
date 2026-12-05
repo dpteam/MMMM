@@ -198,6 +198,32 @@ foreach ($f in $psFiles) {
     }
 }
 
+# ---------------------------------------------------------------- bridge params
+Section "bridge params"
+
+# Параметр с именем "id" (или "cmd") затирается служебным полем запроса:
+# bridge.js собирает { cmd, id } и затем присваивает id свой номер. Любой
+# параметр с таким именем молча превращался в "r17" — так сломались
+# плейлисты и альбомы («0 треков», «Некорректный запрос»). Проверка ловит
+# это на сборке, а не в проде.
+$apiForParams = Join-Path $root 'web\js\api.js'
+
+if (-not (Test-Path $apiForParams)) {
+    Fail "api.js for reserved params" "file not found"
+} else {
+    $apiText = Get-Content $apiForParams -Raw -Encoding UTF8
+
+    # Ищем вызовы вида { id: ... } и { ..., id: ... } — ключ в объекте параметров.
+    $reserved = [regex]::Matches($apiText, '\{\s*(?:[^}]*?,\s*)?(?<key>id|cmd)\s*:')
+
+    if ($reserved.Count -eq 0) {
+        Ok "api.js has no reserved params"
+    } else {
+        $where = ($reserved | ForEach-Object { $_.Groups['key'].Value }) -join ', '
+        Fail "api.js has no reserved params" ("found: " + $where + " — переименуйте в playlistId и т.п.")
+    }
+}
+
 # ---------------------------------------------------------------- ui assets
 Section "ui assets"
 

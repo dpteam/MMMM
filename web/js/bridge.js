@@ -145,6 +145,18 @@
       msg.cmd = cmd;
       msg.id = id;
 
+      // Параметр с именем "id" или "cmd" молча затирается служебным полем —
+      // и команда уходит с чужим значением. Именно так сломались плейлисты:
+      // api.js присылал { id: "<playlistId>" }, а C# получал "r17". Такой
+      // запрос теперь видно в консоли сразу, а не через полчаса поисков.
+      if (params && (Object.prototype.hasOwnProperty.call(params, 'id')
+        || Object.prototype.hasOwnProperty.call(params, 'cmd'))) {
+        try {
+          console.warn('bridge: параметр "id"/"cmd" затирается служебным полем в ' + cmd
+            + '; переименуйте его (например, playlistId)');
+        } catch (e) { /* консоль может быть недоступна */ }
+      }
+
       try {
         post(JSON.stringify(msg));
       } catch (e) {

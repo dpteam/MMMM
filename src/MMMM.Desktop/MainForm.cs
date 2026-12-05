@@ -387,7 +387,30 @@ namespace MMMM.Desktop
                     bool bridgeOk = replyText.Contains("\"ok\":true")
                         && replyText.Contains("\"hasPlatform\":true");
 
-                    FinishSmoke(bridgeOk ? 0 : 1);
+                    // Кнопка «назад» на стартовом экране обязана вернуть false:
+                    // иначе Android никогда не закроет приложение — «назад»
+                    // будет вечно «обработан». Проверяем именно контракт, а не
+                    // поведение стека (стек требует сети).
+                    string backResult = await core.ExecuteScriptAsync(
+                        "(function(){try{" +
+                        "if (typeof window.__mmmmBack !== 'function') return 'missing';" +
+                        "return String(window.__mmmmBack());" +
+                        "}catch(e){return 'error:' + e;}})();").ConfigureAwait(true);
+
+                    try
+                    {
+                        backResult = System.Text.Json.JsonSerializer.Deserialize<string>(backResult) ?? backResult;
+                    }
+                    catch (System.Text.Json.JsonException)
+                    {
+                        // Не строка — берём как есть.
+                    }
+
+                    Console.WriteLine("smoke back: " + backResult);
+
+                    bool backOk = string.Equals(backResult, "false", StringComparison.OrdinalIgnoreCase);
+
+                    FinishSmoke(bridgeOk && backOk ? 0 : 1);
                 }
                 catch (Exception ex)
                 {

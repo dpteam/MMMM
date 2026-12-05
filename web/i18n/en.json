@@ -193,5 +193,10 @@
   "settings.eq.preamp": "Preamp",
   "settings.eq.db": "dB",
   "settings.eq.reset": "Reset",
-  "settings.eq.unsupported": "Equalizer unavailable: this WebView has no Web Audio."
+  "settings.eq.unsupported": "Equalizer unavailable: this WebView has no Web Audio.",
+  "genre.empty.tracks": "No standalone tracks in this genre. Try the Playlists tab — there is music there.",
+  "genre.empty.albums": "No albums in this genre.",
+  "genre.empty.artists": "No artists in this genre.",
+  "genre.empty.playlists": "No playlists in this genre.",
+  "error.loadFailed": "Could not load"
 }

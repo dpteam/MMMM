@@ -193,5 +193,10 @@
   "settings.eq.preamp": "Предусиление",
   "settings.eq.db": "дБ",
   "settings.eq.reset": "Сбросить",
-  "settings.eq.unsupported": "Эквалайзер недоступен: WebView не поддерживает Web Audio."
+  "settings.eq.unsupported": "Эквалайзер недоступен: WebView не поддерживает Web Audio.",
+  "genre.empty.tracks": "В этом жанре нет отдельных треков. Загляните в «Плейлисты» — музыка там есть.",
+  "genre.empty.albums": "В этом жанре нет альбомов.",
+  "genre.empty.artists": "В этом жанре нет исполнителей.",
+  "genre.empty.playlists": "В этом жанре нет плейлистов.",
+  "error.loadFailed": "Не удалось загрузить"
 }
