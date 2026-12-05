@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -627,6 +628,35 @@ namespace MMMM.Core.Ipc
         //  Вспомогательное
         // ------------------------------------------------------------------
 
+        /// <summary>
+        /// Версия приложения для UI: "0.1.3-alpha", а не "0.1.0.0".
+        /// </summary>
+        private static string ReadInformationalVersion()
+        {
+            try
+            {
+                var assembly = typeof(BridgeDispatcher).Assembly;
+
+                AssemblyInformationalVersionAttribute attr =
+                    assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+
+                if (attr != null && !string.IsNullOrEmpty(attr.InformationalVersion))
+                {
+                    // SDK дописывает "+<sha>"; пользователю это не нужно.
+                    string value = attr.InformationalVersion;
+                    int plus = value.IndexOf('+');
+                    if (plus > 0) value = value.Substring(0, plus);
+                    return value;
+                }
+
+                return assembly.GetName().Version?.ToString() ?? "0.1.0";
+            }
+            catch (Exception)
+            {
+                return "0.1.0";
+            }
+        }
+
         private AppInfoDto BuildAppInfo()
         {
             SettingsDto s = _settings.Current ?? new SettingsDto();
@@ -635,7 +665,13 @@ namespace MMMM.Core.Ipc
             return new AppInfoDto
             {
                 ProtocolVersion = BridgeContract.ProtocolVersion,
-                Version = typeof(BridgeDispatcher).Assembly.GetName().Version?.ToString() ?? "0.1.0",
+                // InformationalVersion, а не AssemblyName.Version.
+                //
+                // AssemblyVersion зафиксирован на 0.1.0.0 (менять его на каждом
+                // релизе — ломать привязки), поэтому UI показывал «0.1.0.0»
+                // вместо «0.1.3-alpha». InformationalVersion — это ровно то,
+                // что задано в Directory.Build.props <Version>.
+                Version = ReadInformationalVersion(),
                 Platform = _host.Platform ?? "",
                 OsVersion = Environment.OSVersion.ToString(),
                 CacheDir = AppPaths.CacheDir,
