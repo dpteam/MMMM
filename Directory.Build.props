@@ -19,8 +19,8 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
 
-    <Version>0.1.3-alpha</Version>
-    <FileVersion>0.1.3.0</FileVersion>
+    <Version>0.1.4-alpha</Version>
+    <FileVersion>0.1.4.0</FileVersion>
     <AssemblyVersion>0.1.0.0</AssemblyVersion>
     <Product>MMMM вЂ” My Mir Mail Music</Product>
     <Company>DPT</Company>

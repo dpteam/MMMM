@@ -26,8 +26,8 @@
       сборку с изменениями. 0.1.0 -> 1, 0.1.1 -> 2 и так далее.
       ApplicationDisplayVersion — то, что видит человек.
     -->
-    <ApplicationVersion>6</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.3-alpha</ApplicationDisplayVersion>
+    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.4-alpha</ApplicationDisplayVersion>
 
     <AssemblyName>MMMM.Droid</AssemblyName>
     <RootNamespace>MMMM.Droid</RootNamespace>

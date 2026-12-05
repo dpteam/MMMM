@@ -1,4 +1,4 @@
-﻿# build-installer.ps1 - build the Windows installer with Inno Setup.
+# build-installer.ps1 - build the Windows installer with Inno Setup.
 #
 # Why this script exists instead of a bare ISCC call:
 #   * Inno Setup needs a flat payload folder; dotnet publish output is spread
@@ -39,7 +39,7 @@ Write-Host "------------------------------------------------------------------"
 # --- version ---------------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    # Directory.Build.props: <Version>0.1.3-alpha</Version>.
+    # Directory.Build.props: <Version>0.1.4-alpha</Version>.
     # Для установщика нужен числовой вид без суффикса: "0.1.2".
     $props = Join-Path $RepoRoot 'Directory.Build.props'
     $raw = Select-String -Path $props -Pattern '<Version>([^<]+)</Version>' |
