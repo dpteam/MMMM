@@ -177,7 +177,6 @@ namespace MMMM.Desktop
                         "i18n: !!(window.AppState)," +
                         "bridge: !!(window.bridge || window.MMMM || (window.chrome && window.chrome.webview))" +
                         "});}catch(e){return JSON.stringify({error:String(e)});}})();").ConfigureAwait(true);
-
                     // ExecuteScriptAsync возвращает не сам результат, а JSON-строку,
                     // внутри которой лежит наш JSON. То есть приходит
                     // "{\"app\":true,...}" — с экранированными кавычками.
@@ -198,7 +197,64 @@ namespace MMMM.Desktop
                         && inner.Contains("\"i18n\":true")
                         && inner.Contains("\"bridge\":true");
 
-                    FinishSmoke(ok ? 0 : 1);
+                    if (!ok)
+                    {
+                        FinishSmoke(1);
+                        return;
+                    }
+
+                    // Вторая, более важная проверка: команда через мост должна
+                    // реально дойти до C# и вернуться с ok:true.
+                    //
+                    // Раньше smoke на этом и останавливался — проверял только
+                    // разметку. Из-за этого не поймали баг, где мост разбирал
+                    // сообщение как JSON-строку и отвечал «неизвестная
+                    // команда»: интерфейс рисовался, но не нажимался вообще.
+                    // ExecuteScriptAsync НЕ ждёт промисы: он возвращает
+                    // результат выражения, а промис сериализуется в "{}".
+                    // Поэтому запускаем вызов, кладём итог в глобальную
+                    // переменную и опрашиваем её.
+                    await core.ExecuteScriptAsync(
+                        "(function(){" +
+                        "window.__smokeReply = null;" +
+                        "window.bridge.send('app.info', {}).then(" +
+                        "function(r){ window.__smokeReply = JSON.stringify({ok:true, hasPlatform: !!(r && r.platform), platform:(r&&r.platform)||''}); }," +
+                        "function(e){ window.__smokeReply = JSON.stringify({ok:false, code:(e&&e.code)||'', msg:String((e&&e.message)||e)}); }" +
+                        ");" +
+                        "})();").ConfigureAwait(true);
+
+                    string replyText = "";
+                    var deadline = DateTime.UtcNow.AddSeconds(10);
+
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        string probe = await core.ExecuteScriptAsync("window.__smokeReply || ''").ConfigureAwait(true);
+
+                        try
+                        {
+                            probe = System.Text.Json.JsonSerializer.Deserialize<string>(probe) ?? probe;
+                        }
+                        catch (System.Text.Json.JsonException)
+                        {
+                            // Не строка — берём как есть.
+                        }
+
+                        if (!string.IsNullOrEmpty(probe))
+                        {
+                            replyText = probe;
+                            break;
+                        }
+
+                        // Ждём ответа моста: команда идёт в C# и обратно.
+                        await Task.Delay(100).ConfigureAwait(true);
+                    }
+
+                    Console.WriteLine("smoke bridge: " + (replyText.Length == 0 ? "(нет ответа)" : replyText));
+
+                    bool bridgeOk = replyText.Contains("\"ok\":true")
+                        && replyText.Contains("\"hasPlatform\":true");
+
+                    FinishSmoke(bridgeOk ? 0 : 1);
                 }
                 catch (Exception ex)
                 {

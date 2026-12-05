@@ -230,10 +230,46 @@ jobs:
 
           Get-ChildItem "MMMM-$tag-*" | ForEach-Object { Write-Host "release file: $($_.Name)" }
 
+      # Установщик собирается ПОСЛЕ zip: скрипт делает свой publish в
+      # dist\installer\payload и не должен затирать publish\.
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          # В образе windows-latest Inno Setup обычно уже есть, но состав
+          # образа меняется. Проверяем и доставляем, если нет — иначе шаг
+          # сборки установщика упадёт с «ISCC not found» и релиз выйдет без
+          # него.
+          $found = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if ($found) {
+            Write-Host "ISCC: $found"
+          } else {
+            Write-Host "Inno Setup not found, installing..."
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-installer.ps1 -Version $version
+
+          $setup = Get-ChildItem -Path dist/installer -Filter "*-setup.exe" |
+                   Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+          if (-not $setup) { throw "installer not produced" }
+
+          Copy-Item $setup.FullName "MMMM-${{ github.ref_name }}-setup.exe"
+          Write-Host "release file: $($setup.Name)"
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            MMMM-${{ github.ref_name }}-setup.exe
             MMMM-${{ github.ref_name }}-win-x64.zip
             MMMM-${{ github.ref_name }}-android.apk
           generate_release_notes: true

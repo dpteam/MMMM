@@ -106,8 +106,21 @@
 
 ### Windows
 
-1. Скачайте папку `publish` из релиза (или соберите сами, см. ниже).
-2. Запустите `MMMM.exe`.
+**Вариант 1 — установщик (рекомендуется).**
+
+1. Скачайте `MMMM-<версия>-setup.exe` из релиза.
+2. Запустите. Прав администратора не нужно: ставится в профиль
+   пользователя, в `%LOCALAPPDATA%\Programs\MMMM`.
+3. Если WebView2 Runtime не найден, установщик предложит скачать его —
+   без него окно не откроется.
+
+При удалении данные **не стираются**: установщик спросит отдельно и по
+умолчанию оставит библиотеку, скачанную музыку и настройки.
+
+**Вариант 2 — без установки.**
+
+1. Скачайте `MMMM-<версия>-win-x64.zip` из релиза.
+2. Распакуйте в любую папку и запустите `MMMM.exe`.
 
 .NET устанавливать **не нужно** — он внутри exe. Нужен только
 **WebView2 Runtime**, который уже есть на Windows 10/11 (если нет —
@@ -121,6 +134,16 @@ MMMM.exe --selftest
 
 Самопроверка скажет, на месте ли вшитый интерфейс, жанры, кэш, локальный
 сервер и WebView2 Runtime. Код возврата `0` — всё хорошо.
+
+Отдельно можно проверить, что интерфейс действительно открывается:
+
+```bat
+MMMM.exe --smoke
+```
+
+Эта проверка запускает окно, дожидается загрузки UI и проверяет, что
+страница отрисовалась и мост отвечает. `--selftest` этого не видит — он
+смотрит только наличие ресурсов в сборке.
 
 ### Android
 
@@ -141,16 +164,22 @@ MMMM.exe --selftest
 ### Windows
 
 ```bat
-build.cmd        :: быстрая сборка для разработки
-publish.cmd      :: self-contained single-file, .NET внутри
+build.cmd                              :: быстрая сборка для разработки
+publish.cmd                            :: self-contained single-file, .NET внутри
+tools\build-installer.ps1              :: установщик (нужен Inno Setup 6)
 ```
 
 Результат:
 
 ```
-bin\MMMM.Desktop\net10.0-windows\MMMM.exe     :: после build.cmd
-publish\MMMM.exe                              :: после publish.cmd
+bin\MMMM.Desktop\net10.0-windows10.0.17763.0\MMMM.exe   :: после build.cmd
+publish\MMMM.exe                                        :: после publish.cmd
+dist\installer\MMMM-<версия>-setup.exe                  :: после build-installer.ps1
 ```
+
+Установщик требует [Inno Setup 6](https://jrsoftware.org/isdl.php)
+(`choco install innosetup`). Версия подставляется из
+`Directory.Build.props`, а в CI — из тега:
 
 ### Android
 
