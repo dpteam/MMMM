@@ -235,6 +235,15 @@ namespace MMMM.Desktop
         public Action<PlaybackInfo> NowPlayingSink { get; set; }
 
         /// <summary>
+        /// Тема интерфейса. На Windows ничего делать не нужно: строку
+        /// заголовка рисует система, а содержимое окна — наш WebView.
+        /// </summary>
+        public Task SetThemeAsync(string theme, CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Проверка сети дешёвым запросом к самому mail.ru.
         ///
         /// Почему не NetworkInterface.GetIsNetworkAvailable: он отвечает

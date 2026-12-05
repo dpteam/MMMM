@@ -303,7 +303,11 @@ namespace MMMM.Desktop
                         "app: !!document.querySelector('.app')," +
                         "title: document.title," +
                         "i18n: !!(window.AppState)," +
-                        "bridge: !!(window.bridge || window.MMMM || (window.chrome && window.chrome.webview))" +
+                        "bridge: !!(window.bridge || window.MMMM || (window.chrome && window.chrome.webview))," +
+                        // Эквалайзер — отдельный файл. Если его забыли встроить в
+                        // сборку, страница откроется, но настройка будет
+                        // «недоступна»; лучше узнать об этом в CI.
+                        "eq: !!(window.Equalizer && window.Equalizer.bands)" +
                         "});}catch(e){return JSON.stringify({error:String(e)});}})();").ConfigureAwait(true);
                     // ExecuteScriptAsync возвращает не сам результат, а JSON-строку,
                     // внутри которой лежит наш JSON. То есть приходит
@@ -323,7 +327,8 @@ namespace MMMM.Desktop
 
                     bool ok = inner.Contains("\"app\":true")
                         && inner.Contains("\"i18n\":true")
-                        && inner.Contains("\"bridge\":true");
+                        && inner.Contains("\"bridge\":true")
+                        && inner.Contains("\"eq\":true");
 
                     if (!ok)
                     {

@@ -26,8 +26,8 @@
       сборку с изменениями. 0.1.0 -> 1, 0.1.1 -> 2 и так далее.
       ApplicationDisplayVersion — то, что видит человек.
     -->
-    <ApplicationVersion>8</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.5-alpha</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.6-alpha</ApplicationDisplayVersion>
 
     <AssemblyName>MMMM.Droid</AssemblyName>
     <RootNamespace>MMMM.Droid</RootNamespace>
@@ -151,6 +151,9 @@
     </AndroidAsset>
     <AndroidAsset Include="..\..\web\js\player.js">
       <Link>web/js/player.js</Link>
+    </AndroidAsset>
+    <AndroidAsset Include="..\..\web\js\equalizer.js">
+      <Link>web/js/equalizer.js</Link>
     </AndroidAsset>
     <AndroidAsset Include="..\..\web\js\ui.js">
       <Link>web/js/ui.js</Link>

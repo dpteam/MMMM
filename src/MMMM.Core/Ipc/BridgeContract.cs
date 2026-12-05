@@ -43,6 +43,14 @@ namespace MMMM.Core.Ipc
             public const string AppPickFolder = "app.pickFolder";
             /// <summary>Показать папку с музыкой в проводнике / файловом менеджере.</summary>
             public const string AppRevealFolder = "app.revealFolder";
+            /// <summary>
+            /// Сообщить платформе текущую тему интерфейса. { theme: "dark" | "light" }.
+            ///
+            /// На Android содержимое WebView рисуется под строкой статуса, и в
+            /// светлой теме белые иконки времени/батареи пропадают на белом.
+            /// Платформа сама про смену темы не узнает — её надо позвать.
+            /// </summary>
+            public const string AppTheme = "app.theme";
 
             // --- каталог ----------------------------------------------------
             /// <summary>Список жанров из встроенного каталога. Ответ: GenreDto[].</summary>
@@ -337,6 +345,19 @@ namespace MMMM.Core.Ipc
         public string Language = "ru";
         /// <summary>Громкость 0..1.</summary>
         public double Volume = 0.8;
+
+        /// <summary>Эквалайзер включён.</summary>
+        public bool EqualizerEnabled;
+        /// <summary>Пресет эквалайзера ("flat", "rock", … или "custom").</summary>
+        public string EqualizerPreset = "flat";
+        /// <summary>Предусиление в дБ, -12..+12. Нужно, чтобы подъём полос не срезался в клиппинг.</summary>
+        public double EqualizerPreamp;
+        /// <summary>
+        /// Усиление полос в дБ через запятую: 10 значений для 31…16000 Гц.
+        /// Строкой, а не массивом, чтобы старые settings.json читались без
+        /// миграции: отсутствующее поле просто означает «плоский» пресет.
+        /// </summary>
+        public string EqualizerBands = "";
     }
 
     /// <summary>Обёртка ошибки для ответа моста.</summary>

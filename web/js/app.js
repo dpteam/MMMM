@@ -244,6 +244,13 @@
     }
     document.documentElement.setAttribute('data-theme', resolved);
 
+    // Строка статуса на Android рисуется поверх WebView: без этого в светлой
+    // теме белые иконки времени и батареи пропадают на белом фоне.
+    // В демо-режиме моста нет — молча пропускаем.
+    try {
+      if (!demo && api && api.theme) api.theme(resolved).catch(function () {});
+    } catch (e) { /* не критично */ }
+
     // Подпись кнопки остаётся «Тема» — она переключает, а не описывает.
     var btn = document.getElementById('btn-theme');
     if (btn) btn.classList.toggle('is-on', resolved === 'light');
@@ -1368,6 +1375,12 @@
 
     AppState.set({ settings: next });
 
+    // Эквалайзер применяется сразу, а не после ответа сервера: иначе
+    // ползунок двигается, а звук меняется через полсекунды.
+    if (global.Equalizer) {
+      try { global.Equalizer.configure(next); } catch (e) { /* без звука не остаёмся */ }
+    }
+
     // Громкость и повтор меняются часто (каждый пиксель слайдера) —
     // склеиваем записи в одну на 400 мс.
     clearTimeout(saveTimer);
@@ -1376,10 +1389,26 @@
     }, 400);
   }
 
+  /// Усиления полос из настроек в массив чисел.
+  ///
+  /// Строка "0,2,-3,..." — потому что так поле переживает старые settings.json
+  /// без миграции. Мусор (пусто, NaN, лишние значения) превращается в 0 дБ.
+  function eqGainsFromSettings(s) {
+    var bands = (global.Equalizer && global.Equalizer.bands) ? global.Equalizer.bands() : [];
+    var raw = String((s && s.equalizerBands) || '').split(',');
+    var out = [];
+
+    for (var i = 0; i < bands.length; i++) {
+      var v = parseFloat(raw[i]);
+      out.push(isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0);
+    }
+
+    return out;
+  }
+
   /* -------------------------------------------------------------------
      Drawer на телефоне
      ------------------------------------------------------------------- */
-
   function openDrawer() {
     var sb = document.getElementById('sidebar');
     var scrim = document.getElementById('scrim');
@@ -1840,6 +1869,55 @@
         Player.setVolume(Number(el.value) / 100, true);
         el.style.setProperty('--val', Number(el.value) + '%');
       },
+
+      // Полоса эквалайзера. Перерисовку НЕ вызываем: она заменила бы
+      // <input type="range"> под пальцем, и перетаскивание срывалось бы
+      // на первом же пикселе. Обновляем только подпись значения.
+      'eq-band': function (ds, el) {
+        var idx = Number(el.getAttribute('data-band'));
+        var val = Math.max(-12, Math.min(12, Number(el.value) || 0));
+        var gains = eqGainsFromSettings(AppState.get().settings || {});
+
+        if (!isFinite(idx) || idx < 0 || idx >= gains.length) return;
+        gains[idx] = val;
+
+        var db = document.querySelector('[data-eq-db="' + idx + '"]');
+        if (db) db.textContent = (val > 0 ? '+' : '') + val;
+
+        saveSettings(global.Equalizer
+          ? global.Equalizer.patchForGains(gains)
+          : { equalizerBands: gains.join(',') });
+      },
+
+      'eq-preamp': function (ds, el) {
+        var val = Math.max(-12, Math.min(12, Number(el.value) || 0));
+
+        var out = document.querySelector('[data-eq-preamp]');
+        if (out) out.textContent = (val > 0 ? '+' : '') + val + ' ' + t('settings.eq.db');
+
+        saveSettings({ equalizerPreamp: val });
+      },
+
+      'eq-preset': function (ds, el) {
+        var name = el.value;
+        if (!name || name === 'custom' || !global.Equalizer) return;
+
+        var gains = global.Equalizer.presetGains(name);
+        var patch = global.Equalizer.patchForGains(gains);
+        patch.equalizerPreset = name;
+
+        saveSettings(patch);
+        UI.render({ keepScroll: true });
+      },
+
+      'eq-reset': function () {
+        saveSettings({
+          equalizerPreset: 'flat',
+          equalizerBands: '0,0,0,0,0,0,0,0,0,0',
+          equalizerPreamp: 0
+        });
+        UI.render({ keepScroll: true });
+      },
       'cache-clear': function () {
         api.cacheClear(true).then(function () {
           UI.toast(t('toast.cacheCleared'), 'success');
@@ -2006,6 +2084,12 @@
 
       var s = await api.settingsGet();
       AppState.set({ settings: s || {} });
+
+      // Эквалайзер восстанавливается до первого play: AudioContext ещё
+      // «спит», но граф уже собран, и первый трек звучит сразу с настройками.
+      if (global.Equalizer) {
+        try { global.Equalizer.configure(s || {}); } catch (e) { /* не критично */ }
+      }
 
       applyTheme((s && s.theme) || 'dark');
       if (s && s.language) await setLanguage(s.language);

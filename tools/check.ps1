@@ -243,6 +243,28 @@ if (-not (Test-Path $indexPath)) {
     } else {
         Fail "android packs every referenced asset" ("missing: " + ($badAndroid -join ', '))
     }
+
+    # Desktop отдаёт ассеты не «по имени файла», а по таблице Map в
+    # WebAssets.cs. Файл может быть встроен в сборку и при этом недоступен
+    # странице: ровно так equalizer.js не загрузился, а проверка молчала.
+    $webAssetsPath = Join-Path $root 'src\MMMM.Desktop\WebAssets.cs'
+    if (Test-Path $webAssetsPath) {
+        $map = Get-Content $webAssetsPath -Raw -Encoding UTF8
+        $missingMap = @()
+
+        foreach ($r in $refs) {
+            $rel = '/' + $r.Groups[1].Value.TrimStart('/')
+            if ($map.IndexOf('"' + $rel + '"', [System.StringComparison]::Ordinal) -lt 0) {
+                $missingMap += $rel
+            }
+        }
+
+        if ($missingMap.Count -eq 0) {
+            Ok "desktop serves every referenced asset"
+        } else {
+            Fail "desktop serves every referenced asset" ("not in WebAssets.Map: " + ($missingMap -join ', '))
+        }
+    }
 }
 
 # ---------------------------------------------------------------- summary

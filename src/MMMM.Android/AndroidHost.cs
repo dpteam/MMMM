@@ -6,6 +6,7 @@ using Android.App;
 using Android.Content;
 using Android.Net;
 using Android.OS;
+using Android.Views;
 using MMMM.Core.Abstractions;
 using MMMM.Core.Ipc;
 using MMMM.Core.Storage;
@@ -78,6 +79,84 @@ namespace MMMM.Droid
             throw new MusicApiException(
                 BridgeContract.ErrorCodes.Unavailable,
                 "Скачанное лежит во внутренней памяти приложения и не открывается файловым менеджером");
+        }
+
+        /// <summary>
+        /// Переключить цвет иконок в строке статуса и навигации.
+        ///
+        /// Зачем: WebView рисуется под строкой статуса (edge-to-edge), поэтому
+        /// в светлой теме фон под иконками белый. Иконки по умолчанию светлые —
+        /// время и батарея исчезают. Тема живёт в CSS, платформа про неё не
+        /// знает, поэтому UI сообщает её командой app.theme.
+        /// </summary>
+        public Task SetThemeAsync(string theme, CancellationToken ct)
+        {
+            bool light = string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase);
+
+            try
+            {
+                _activity.RunOnUiThread(() =>
+                {
+                    try
+                    {
+                        var window = _activity.Window;
+                        if (window == null) return;
+
+                        if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+                        {
+                            // API 30+: современный контроллер. Аргумент true =
+                            // «тёмные иконки на светлом фоне».
+                            var controller = window.InsetsController;
+                            if (controller != null)
+                            {
+                                controller.SetSystemBarsAppearance(
+                                    light ? (int)WindowInsetsControllerAppearance.LightStatusBars : 0,
+                                    (int)WindowInsetsControllerAppearance.LightStatusBars);
+                            }
+                        }
+                        else
+                        {
+                            // API 24..29: старый путь через SystemUiVisibility.
+                            // SystemUiFlags — типизированный вариант того же
+                            // свойства; не даёт предупреждения об устаревшем enum.
+                            var decor = window.DecorView;
+                            if (decor == null) return;
+
+                            SystemUiFlags flags = decor.SystemUiFlags;
+
+                            if (light)
+                            {
+                                flags |= SystemUiFlags.LightStatusBar;
+                                if (Build.VERSION.SdkInt >= BuildVersionCodes.O) flags |= SystemUiFlags.LightNavigationBar;
+                            }
+                            else
+                            {
+                                flags &= ~SystemUiFlags.LightStatusBar;
+                                flags &= ~SystemUiFlags.LightNavigationBar;
+                            }
+
+                            decor.SystemUiFlags = flags;
+                        }
+
+                        // Цвет фона под полосами — тот же, что у страницы, иначе
+                        // на стыке видна полоска чужого оттенка.
+                        window.SetStatusBarColor(global::Android.Graphics.Color.ParseColor(
+                            light ? "#F6F7FB" : "#0E1116"));
+                        window.SetNavigationBarColor(global::Android.Graphics.Color.ParseColor(
+                            light ? "#F6F7FB" : "#0E1116"));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn(Tag, "тема строки статуса: " + ex.Message);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(Tag, "тема строки статуса: " + ex.Message);
+            }
+
+            return Task.CompletedTask;
         }
 
         /// <summary>

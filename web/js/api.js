@@ -17,6 +17,7 @@
     APP_OPEN_URL: 'app.openUrl',
     APP_PICK_FOLDER: 'app.pickFolder',
     APP_REVEAL_FOLDER: 'app.revealFolder',
+    APP_THEME: 'app.theme',
 
     CATALOG_GENRES: 'catalog.genres',
     CATALOG_GENRE_TRACKS: 'catalog.genre.tracks',
@@ -84,6 +85,10 @@
     openUrl: function (url) { return value(CMD.APP_OPEN_URL, { url: url }); },
     pickFolder: function () { return call(CMD.APP_PICK_FOLDER); },
     revealFolder: function () { return value(CMD.APP_REVEAL_FOLDER); },
+
+    // Сообщить платформе тему: на Android от неё зависит цвет иконок в
+    // строке статуса (иначе в светлой теме они белые на белом).
+    theme: function (name) { return call(CMD.APP_THEME, { theme: name }); },
 
     /* --- каталог --- */
     genres: function () { return call(CMD.CATALOG_GENRES); },

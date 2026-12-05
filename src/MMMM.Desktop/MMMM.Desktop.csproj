@@ -85,6 +85,9 @@
     <EmbeddedResource Include="..\..\web\js\player.js">
       <LogicalName>MMMM.Web.js.player.js</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="..\..\web\js\equalizer.js">
+      <LogicalName>MMMM.Web.js.equalizer.js</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\..\web\js\ui.js">
       <LogicalName>MMMM.Web.js.ui.js</LogicalName>
     </EmbeddedResource>

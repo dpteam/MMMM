@@ -133,6 +133,10 @@ namespace MMMM.Core.Storage
             dto.Theme = "dark";
             dto.Language = "ru";
             dto.Volume = DefaultVolume;
+            dto.EqualizerEnabled = false;
+            dto.EqualizerPreset = "flat";
+            dto.EqualizerPreamp = 0;
+            dto.EqualizerBands = "";
             return dto;
         }
 
@@ -155,6 +159,18 @@ namespace MMMM.Core.Storage
             if (double.IsNaN(dto.Volume) || double.IsInfinity(dto.Volume)) dto.Volume = DefaultVolume;
             if (dto.Volume < 0.0) dto.Volume = 0.0;
             if (dto.Volume > 1.0) dto.Volume = 1.0;
+
+            // Эквалайзер: мусор в настройках не должен давать клиппинг или
+            // оглушающий подъём — жёсткие пределы ±12 дБ.
+            if (double.IsNaN(dto.EqualizerPreamp) || double.IsInfinity(dto.EqualizerPreamp))
+                dto.EqualizerPreamp = 0;
+            if (dto.EqualizerPreamp < -12) dto.EqualizerPreamp = -12;
+            if (dto.EqualizerPreamp > 12) dto.EqualizerPreamp = 12;
+
+            dto.EqualizerBands = dto.EqualizerBands == null ? "" : dto.EqualizerBands.Trim();
+            dto.EqualizerPreset = string.IsNullOrEmpty(dto.EqualizerPreset)
+                ? "flat"
+                : dto.EqualizerPreset.Trim().ToLowerInvariant();
         }
 
         private static string NormalizeChoice(string value, string[] allowed, string fallback)
@@ -179,6 +195,10 @@ namespace MMMM.Core.Storage
             copy.Theme = source.Theme;
             copy.Language = source.Language;
             copy.Volume = source.Volume;
+            copy.EqualizerEnabled = source.EqualizerEnabled;
+            copy.EqualizerPreset = source.EqualizerPreset;
+            copy.EqualizerPreamp = source.EqualizerPreamp;
+            copy.EqualizerBands = source.EqualizerBands;
             return copy;
         }
     }

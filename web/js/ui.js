@@ -750,9 +750,81 @@
         '" aria-label="' + esc(label) + '" data-action="toggle-setting" data-field="' + field + '"></button>';
     };
 
+    // --- Эквалайзер -----------------------------------------------------
+    //
+    // Ползунки горизонтальные, по два в ряд. Вертикальные выглядели бы
+    // «как в плеере», но в Chromium их делает вертикальными либо
+    // -webkit-appearance: slider-vertical (устарел), либо writing-mode
+    // (поддержка появилась недавно). На телефоне важнее, чтобы работало.
+    var eqBands = (global.Equalizer && global.Equalizer.bands)
+      ? global.Equalizer.bands()
+      : [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+    var eqRaw = String(s.equalizerBands || '').split(',');
+    var eqGains = [];
+    for (var eb = 0; eb < eqBands.length; eb++) {
+      var eqv = parseFloat(eqRaw[eb]);
+      if (!isFinite(eqv)) eqv = 0;
+      eqGains.push(Math.max(-12, Math.min(12, eqv)));
+    }
+
+    var presetNames = ['flat', 'rock', 'pop', 'jazz', 'classical', 'bass', 'vocal', 'electronic', 'custom'];
+    var presetSelect = '<select class="input" data-change="eq-preset" aria-label="' +
+      esc(T('settings.eq.preset')) + '" style="min-width:150px">';
+    for (var pn = 0; pn < presetNames.length; pn++) {
+      var pname = presetNames[pn];
+      // «Свой» — не выбор, а состояние: показываем, но выбрать нельзя.
+      var disabled = pname === 'custom' ? ' disabled' : '';
+      presetSelect += '<option value="' + pname + '"' +
+        ((s.equalizerPreset || 'flat') === pname ? ' selected' : '') + disabled + '>' +
+        esc(T('settings.eq.preset.' + pname, pname)) + '</option>';
+    }
+    presetSelect += '</select>';
+
+    var bandHtml = '';
+    for (var bi = 0; bi < eqBands.length; bi++) {
+      var hz = eqBands[bi];
+      var hzLabel = hz >= 1000 ? (hz / 1000) + 'k' : String(hz);
+      var gainVal = eqGains[bi];
+
+      bandHtml += '<label class="eq__band">' +
+        '<span class="eq__cap"><span>' + esc(hzLabel) + '</span>' +
+        '<span data-eq-db="' + bi + '">' + (gainVal > 0 ? '+' : '') + gainVal + '</span></span>' +
+        '<input class="range eq__range" type="range" min="-12" max="12" step="1" value="' + gainVal +
+        '" data-input="eq-band" data-band="' + bi + '" aria-label="' + esc(hzLabel) + '">' +
+        '</label>';
+    }
+
+    var preampVal = Number(s.equalizerPreamp) || 0;
+    if (!isFinite(preampVal)) preampVal = 0;
+
+    var eqControls =
+      '<div class="eq">' +
+      '<div class="eq__head">' + presetSelect +
+      '<span class="faint" data-eq-preamp>' + (preampVal > 0 ? '+' : '') + preampVal + '&nbsp;' +
+      esc(T('settings.eq.db')) + '</span>' +
+      '</div>' +
+      '<div class="eq__bands">' + bandHtml + '</div>' +
+      '<div class="row eq__preamp" style="align-items:center;gap:10px">' +
+      '<span class="faint" style="min-width:96px">' + esc(T('settings.eq.preamp')) + '</span>' +
+      '<input class="range" type="range" min="-12" max="12" step="1" value="' + preampVal +
+      '" data-input="eq-preamp" aria-label="' + esc(T('settings.eq.preamp')) + '" style="flex:1 1 120px;min-width:120px">' +
+      '<button class="btn btn--sm" data-action="eq-reset">' + esc(T('settings.eq.reset')) + '</button>' +
+      '</div>' +
+      '</div>';
+
+    var eqPanel = '<div class="panel"><h2 class="panel__title">' + esc(T('settings.eq')) + '</h2>' +
+      settingField(T('settings.eq.enabled'), T('settings.eq.hint'),
+        toggle('equalizerEnabled', !!s.equalizerEnabled, T('settings.eq.enabled'))) +
+      (s.equalizerEnabled
+        ? (global.Equalizer
+            ? eqControls
+            : '<div class="faint">' + esc(T('settings.eq.unsupported')) + '</div>')
+        : '') +
+      '</div>';
+
     var used = stats.totalBytes != null ? fmtBytes(stats.totalBytes) : '—';
     var files = stats.fileCount != null ? String(stats.fileCount) : '—';
-
     var volumePct = Math.round((typeof s.volume === 'number' ? s.volume : 0.8) * 100);
     var body =
       '<div class="settings">' +
@@ -767,6 +839,8 @@
         volumePct + '" data-input="setting-volume" aria-label="' +
         esc(T('settings.volume')) + '" style="width:180px;--val:' + volumePct + '%">') +
       '</div>' +
+
+      eqPanel +
 
       '<div class="panel"><h2 class="panel__title">' + esc(T('settings.downloads')) + '</h2>' +
       settingField(T('settings.dir'), T('settings.dir.hint'), dirControl) +

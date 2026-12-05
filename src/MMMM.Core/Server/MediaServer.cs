@@ -298,6 +298,23 @@ namespace MMMM.Core.Server
         {
             HttpListenerRequest request = context.Request;
 
+            // CORS на всех ответах, включая 206 и ошибки.
+            //
+            // Зачем: страница живёт на https://mmmm.local, а звук отдаётся с
+            // http://127.0.0.1:<порт> — это разные origin. Обычному <audio>
+            // всё равно, но Web Audio (эквалайзер) с cross-origin источником
+            // без CORS молча даёт ТИШИНУ: не ошибку, а отсутствие звука.
+            ApplyCors(context.Response);
+
+            if (string.Equals(request.HttpMethod, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                // Preflight. Range входит в safelisted-заголовки, но браузеры
+                // всё равно иногда спрашивают — отвечаем, чтобы не ждать таймаут.
+                context.Response.StatusCode = 204;
+                context.Response.ContentLength64 = 0;
+                return;
+            }
+
             if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
             {
                 // HEAD к mp3 на moosic отдаёт 405, и нам он тоже не нужен:
@@ -546,6 +563,29 @@ namespace MMMM.Core.Server
         // ------------------------------------------------------------------
         //  Мелочи
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Разрешить запрос с другого origin (страница на https://mmmm.local,
+        /// звук на http://127.0.0.1). Без этого Web Audio не может читать
+        /// поток: элемент помечается «грязным», и граф звука выдаёт тишину.
+        /// </summary>
+        private static void ApplyCors(HttpListenerResponse response)
+        {
+            try
+            {
+                response.Headers["Access-Control-Allow-Origin"] = "*";
+                response.Headers["Access-Control-Allow-Methods"] = "GET, OPTIONS";
+                response.Headers["Access-Control-Allow-Headers"] = "Range";
+                // Без Expose-Headers JS не увидит общую длину и не построит
+                // полосу перемотки для нескачанного трека.
+                response.Headers["Access-Control-Expose-Headers"] =
+                    "Content-Range, Content-Length, Accept-Ranges";
+            }
+            catch (Exception)
+            {
+                // Заголовки уже отправлены — ответ всё равно уйдёт.
+            }
+        }
 
         private static async Task CopyAsync(Stream source, Stream target, long count)
         {

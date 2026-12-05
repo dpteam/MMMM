@@ -239,6 +239,13 @@ namespace MMMM.Core.Ipc
                     return null;
                 }
 
+                case BridgeContract.Commands.AppTheme:
+                {
+                    string theme = ReadString(req, "theme");
+                    await _host.SetThemeAsync(theme, ct).ConfigureAwait(false);
+                    return null;
+                }
+
                 // ----------------------------------------------------------
                 //  Каталог
                 // ----------------------------------------------------------
@@ -1095,7 +1102,11 @@ namespace MMMM.Core.Ipc
                 Language = ReadString(src, "language"),
                 // UI присылает 0..1. Значение по умолчанию — 0.8, а не 80:
                 // перепутанная шкала даёт либо тишину, либо громкость 8000 %.
-                Volume = ReadDouble(src, "volume", 0.8)
+                Volume = ReadDouble(src, "volume", 0.8),
+                EqualizerEnabled = ReadBool(src, "equalizerEnabled", false),
+                EqualizerPreset = ReadString(src, "equalizerPreset"),
+                EqualizerPreamp = ReadDouble(src, "equalizerPreamp", 0),
+                EqualizerBands = ReadString(src, "equalizerBands")
             };
 
             return s;

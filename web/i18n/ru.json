@@ -1,6 +1,5 @@
 {
   "app.name": "MMMM",
-
   "nav.menu": "Меню",
   "nav.section.catalog": "Каталог",
   "nav.section.mine": "Моя музыка",
@@ -13,7 +12,6 @@
   "nav.settings": "Настройки",
   "nav.label": "Навигация",
   "search.clear": "Очистить поиск",
-
   "view.back": "Назад",
   "view.genres.title": "Жанры",
   "view.genres.subtitle": "Каталог Музыки Mail.Ru — без входа в аккаунт",
@@ -28,20 +26,16 @@
   "view.downloads.subtitle": "Очередь скачивания и кэш",
   "view.settings.title": "Настройки",
   "view.settings.subtitle": "Внешний вид, звук, загрузки и кэш",
-
   "genres.open": "Открыть",
   "genres.empty": "Каталог жанров пуст. Проверьте соединение и повторите.",
-
   "tab.tracks": "Треки",
   "tab.albums": "Альбомы",
   "tab.artists": "Исполнители",
   "tab.playlists": "Плейлисты",
-
   "list.title": "Название",
   "list.time": "Время",
   "list.more": "Показать ещё",
   "list.loading": "Загружаем…",
-
   "track.play": "Играть",
   "track.pause": "Пауза",
   "track.save": "В библиотеку",
@@ -52,21 +46,18 @@
   "track.cached": "В кэше",
   "track.restricted": "Трек недоступен без входа в аккаунт",
   "track.unknownArtist": "Неизвестный исполнитель",
-
   "playlist.kind.playlist": "Плейлист",
   "playlist.kind.album": "Альбом",
   "playlist.playAll": "Играть",
   "playlist.downloadAll": "Скачать всё",
   "playlist.openWeb": "Открыть на mail.ru",
   "playlist.empty": "В этом плейлисте пока нет треков",
-
   "artist.kind": "Исполнитель",
   "artist.card": "Исполнитель",
   "artist.playcount": "Прослушиваний",
   "artist.playTop": "Топ-треки",
   "artist.open": "Открыть на mail.ru",
   "artist.empty": "Треки исполнителя не найдены",
-
   "search.placeholder": "Поиск треков, исполнителей",
   "search.local": "В библиотеке",
   "search.remote": "На mail.ru",
@@ -77,7 +68,6 @@
   "search.note": "Mail.ru отдаёт не больше 18 результатов без входа в аккаунт. Пагинации там нет.",
   "search.shown": "Показано {n} — это всё, что отдал сайт",
   "search.redirected": "Mail.ru открыл страницу исполнителя",
-
   "library.filter.all": "Все",
   "library.filter.downloaded": "Скачанные",
   "library.sort": "Сортировка",
@@ -87,7 +77,6 @@
   "library.empty": "Библиотека пуста",
   "library.empty.hint": "Нажмите на сердечко у трека, чтобы сохранить его",
   "library.empty.downloaded": "Скачанных треков пока нет",
-
   "playlists.new": "Новый плейлист",
   "playlists.name": "Название",
   "playlists.create": "Создать",
@@ -100,7 +89,6 @@
   "playlists.empty.hint": "Создайте подборку и добавляйте в неё треки",
   "playlists.tracks.empty": "В плейлисте нет треков",
   "playlists.tracks.empty.hint": "Добавляйте треки кнопкой «+» в списке",
-
   "downloads.state.queued": "В очереди",
   "downloads.state.running": "Скачивается",
   "downloads.state.done": "Готово",
@@ -110,7 +98,6 @@
   "downloads.retry": "Повторить",
   "downloads.empty": "Очередь пуста",
   "downloads.empty.hint": "Скачанные треки остаются в кэше и играют без сети",
-
   "settings.appearance": "Внешний вид",
   "settings.theme": "Тема",
   "settings.theme.dark": "Тёмная",
@@ -135,9 +122,9 @@
   "settings.clearKeep": "Очистить кэш",
   "settings.clearAll": "Очистить всё",
   "settings.clearAll.confirm": "Будут удалены все файлы кэша, включая сохранённые треки. Сами треки останутся в библиотеке.",
-
   "player.label": "Плеер",
-  "player.position": "Позиция трека",  "player.volume": "Громкость",
+  "player.position": "Позиция трека",
+  "player.volume": "Громкость",
   "player.shuffle": "Перемешать",
   "player.prev": "Предыдущий трек",
   "player.next": "Следующий трек",
@@ -153,15 +140,12 @@
   "player.autoplayBlocked": "Автозапуск запрещён — нажмите play",
   "player.unavailable": "Трек не отдаётся, пропускаем",
   "player.queueUnavailable": "Дальше треки недоступны — остановились",
-
   "unit.track.one": "трек",
   "unit.track.few": "трека",
   "unit.track.many": "треков",
-
   "modal.close": "Закрыть",
   "modal.cancel": "Отмена",
   "modal.save": "Сохранить",
-
   "toast.addedToLibrary": "Добавлено в библиотеку",
   "toast.removedFromLibrary": "Удалено из библиотеки",
   "toast.downloadQueued": "Добавлено в очередь загрузки",
@@ -175,12 +159,9 @@
   "toast.addedToPlaylist": "Трек добавлен в плейлист",
   "toast.cacheCleared": "Кэш очищен",
   "toast.offline": "Нет соединения — играет только кэш",
-
   "empty.title": "Здесь пусто",
   "empty.hint": "Попробуйте другой жанр или обновите список",
-
   "banner.browser": "Открыто в браузере: API недоступен, это только вёрстка",
-
   "error.title": "Не удалось запустить приложение",
   "error.retry": "Повторить",
   "error.network": "Нет соединения с mail.ru",
@@ -195,5 +176,22 @@
   "error.bad_request": "Некорректный запрос",
   "error.unknown": "Неизвестная ошибка",
   "lang.ru": "Русский",
-  "lang.en": "English"
+  "lang.en": "English",
+  "settings.eq": "Эквалайзер",
+  "settings.eq.enabled": "Включить",
+  "settings.eq.hint": "Десять полос: от 31 Гц до 16 кГц. Предусиление спасает от клиппинга при подъёме.",
+  "settings.eq.preset": "Пресет",
+  "settings.eq.preset.flat": "Ровно",
+  "settings.eq.preset.rock": "Рок",
+  "settings.eq.preset.pop": "Поп",
+  "settings.eq.preset.jazz": "Джаз",
+  "settings.eq.preset.classical": "Классика",
+  "settings.eq.preset.bass": "Бас",
+  "settings.eq.preset.vocal": "Вокал",
+  "settings.eq.preset.electronic": "Электроника",
+  "settings.eq.preset.custom": "Свои настройки",
+  "settings.eq.preamp": "Предусиление",
+  "settings.eq.db": "дБ",
+  "settings.eq.reset": "Сбросить",
+  "settings.eq.unsupported": "Эквалайзер недоступен: WebView не поддерживает Web Audio."
 }

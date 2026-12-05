@@ -35,6 +35,7 @@ namespace MMMM.Desktop
                 { "/js/api.js", "MMMM.Web.js.api.js" },
                 { "/js/state.js", "MMMM.Web.js.state.js" },
                 { "/js/player.js", "MMMM.Web.js.player.js" },
+                { "/js/equalizer.js", "MMMM.Web.js.equalizer.js" },
                 { "/js/ui.js", "MMMM.Web.js.ui.js" },
                 { "/js/app.js", "MMMM.Web.js.app.js" },
                 { "/i18n/ru.json", "MMMM.Web.i18n.ru.json" },

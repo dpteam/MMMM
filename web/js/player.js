@@ -662,6 +662,13 @@
     audio = new Audio();
     audio.preload = 'metadata';
 
+    // Эквалайзер подключается ДО первого src: createMediaElementSource
+    // запоминает «чистоту» элемента на момент подключения, а crossOrigin
+    // должен стоять раньше загрузки потока.
+    if (global.Equalizer) {
+      global.Equalizer.attach(audio);
+    }
+
     var startVolume = typeof opts.volume === 'number' ? opts.volume : 0.8;
     audio.volume = Math.max(0, Math.min(1, startVolume));
     if (els.vol) {
@@ -710,6 +717,10 @@
       failStreak = 0;
       AppState.set({ playing: true });
       setPlayingUI(true);
+
+      // AudioContext создаётся до жеста и стартует «спящим». Play — как раз
+      // тот жест, после которого браузер разрешает звук.
+      if (global.Equalizer) global.Equalizer.resume();
     });
 
     audio.addEventListener('pause', function () {

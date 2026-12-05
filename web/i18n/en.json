@@ -1,6 +1,5 @@
 {
   "app.name": "MMMM",
-
   "nav.menu": "Menu",
   "nav.section.catalog": "Catalog",
   "nav.section.mine": "My music",
@@ -13,7 +12,6 @@
   "nav.settings": "Settings",
   "nav.label": "Navigation",
   "search.clear": "Clear search",
-
   "view.back": "Back",
   "view.genres.title": "Genres",
   "view.genres.subtitle": "Mail.Ru Music catalog — no account required",
@@ -28,20 +26,16 @@
   "view.downloads.subtitle": "Download queue and cache",
   "view.settings.title": "Settings",
   "view.settings.subtitle": "Appearance, sound, downloads and cache",
-
   "genres.open": "Open",
   "genres.empty": "The genre list is empty. Check your connection and try again.",
-
   "tab.tracks": "Tracks",
   "tab.albums": "Albums",
   "tab.artists": "Artists",
   "tab.playlists": "Playlists",
-
   "list.title": "Title",
   "list.time": "Time",
   "list.more": "Show more",
   "list.loading": "Loading…",
-
   "track.play": "Play",
   "track.pause": "Pause",
   "track.save": "Save to library",
@@ -52,21 +46,18 @@
   "track.cached": "Cached",
   "track.restricted": "Unavailable without signing in",
   "track.unknownArtist": "Unknown artist",
-
   "playlist.kind.playlist": "Playlist",
   "playlist.kind.album": "Album",
   "playlist.playAll": "Play",
   "playlist.downloadAll": "Download all",
   "playlist.openWeb": "Open on mail.ru",
   "playlist.empty": "This playlist has no tracks yet",
-
   "artist.kind": "Artist",
   "artist.card": "Artist",
   "artist.playcount": "Plays",
   "artist.playTop": "Top tracks",
   "artist.open": "Open on mail.ru",
   "artist.empty": "No tracks found for this artist",
-
   "search.placeholder": "Search tracks and artists",
   "search.local": "In library",
   "search.remote": "On mail.ru",
@@ -77,7 +68,6 @@
   "search.note": "Mail.ru returns at most 18 results without signing in. There is no pagination there.",
   "search.shown": "Showing {n} — that is everything the site returned",
   "search.redirected": "Mail.ru opened the artist page",
-
   "library.filter.all": "All",
   "library.filter.downloaded": "Downloaded",
   "library.sort": "Sort",
@@ -87,7 +77,6 @@
   "library.empty": "Your library is empty",
   "library.empty.hint": "Tap the heart on a track to save it",
   "library.empty.downloaded": "No downloaded tracks yet",
-
   "playlists.new": "New playlist",
   "playlists.name": "Name",
   "playlists.create": "Create",
@@ -100,7 +89,6 @@
   "playlists.empty.hint": "Create a collection and add tracks to it",
   "playlists.tracks.empty": "This playlist has no tracks",
   "playlists.tracks.empty.hint": "Add tracks with the “+” button in the list",
-
   "downloads.state.queued": "Queued",
   "downloads.state.running": "Downloading",
   "downloads.state.done": "Done",
@@ -110,7 +98,6 @@
   "downloads.retry": "Retry",
   "downloads.empty": "Queue is empty",
   "downloads.empty.hint": "Downloaded tracks stay in the cache and play offline",
-
   "settings.appearance": "Appearance",
   "settings.theme": "Theme",
   "settings.theme.dark": "Dark",
@@ -135,7 +122,6 @@
   "settings.clearKeep": "Clear cache",
   "settings.clearAll": "Clear everything",
   "settings.clearAll.confirm": "All cache files will be removed, including saved tracks. The tracks themselves stay in your library.",
-
   "player.label": "Player",
   "player.position": "Track position",
   "player.volume": "Volume",
@@ -154,15 +140,12 @@
   "player.autoplayBlocked": "Autoplay blocked — press play",
   "player.unavailable": "Track is unavailable, skipping",
   "player.queueUnavailable": "The rest are unavailable — stopped",
-
   "unit.track.one": "track",
   "unit.track.few": "tracks",
   "unit.track.many": "tracks",
-
   "modal.close": "Close",
   "modal.cancel": "Cancel",
   "modal.save": "Save",
-
   "toast.addedToLibrary": "Added to library",
   "toast.removedFromLibrary": "Removed from library",
   "toast.downloadQueued": "Added to the download queue",
@@ -176,12 +159,9 @@
   "toast.addedToPlaylist": "Track added to the playlist",
   "toast.cacheCleared": "Cache cleared",
   "toast.offline": "No connection — only cached tracks will play",
-
   "empty.title": "Nothing here",
   "empty.hint": "Try another genre or refresh the list",
-
   "banner.browser": "Opened in a browser: the API is unavailable, this is layout only",
-
   "error.title": "The app failed to start",
   "error.retry": "Retry",
   "error.network": "Cannot reach mail.ru",
@@ -196,5 +176,22 @@
   "error.bad_request": "Bad request",
   "error.unknown": "Unknown error",
   "lang.ru": "Русский",
-  "lang.en": "English"
+  "lang.en": "English",
+  "settings.eq": "Equalizer",
+  "settings.eq.enabled": "Enable",
+  "settings.eq.hint": "Ten bands: 31 Hz to 16 kHz. Preamp prevents clipping when bands are boosted.",
+  "settings.eq.preset": "Preset",
+  "settings.eq.preset.flat": "Flat",
+  "settings.eq.preset.rock": "Rock",
+  "settings.eq.preset.pop": "Pop",
+  "settings.eq.preset.jazz": "Jazz",
+  "settings.eq.preset.classical": "Classical",
+  "settings.eq.preset.bass": "Bass",
+  "settings.eq.preset.vocal": "Vocal",
+  "settings.eq.preset.electronic": "Electronic",
+  "settings.eq.preset.custom": "Custom",
+  "settings.eq.preamp": "Preamp",
+  "settings.eq.db": "dB",
+  "settings.eq.reset": "Reset",
+  "settings.eq.unsupported": "Equalizer unavailable: this WebView has no Web Audio."
 }
