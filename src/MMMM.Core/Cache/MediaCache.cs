@@ -28,7 +28,6 @@ namespace MMMM.Core.Cache
     {
         /// <summary>Расширение готового файла.</summary>
         private const string FileExt = ".mp3";
-        private const string PartExt = ".part";
 
         /// <summary>
         /// Суффикс недокачанного файла. Именно суффикс, а не замена расширения:
@@ -422,7 +421,7 @@ namespace MMMM.Core.Cache
                 for (int i = 0; i < files.Length; i++)
                 {
                     string path = files[i];
-                    if (!path.EndsWith(PartExt, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!path.EndsWith(PartialExt, StringComparison.OrdinalIgnoreCase)) continue;
 
                     try
                     {
