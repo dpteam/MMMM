@@ -145,11 +145,22 @@ namespace MMMM.Core.Abstractions
         /// <summary>Отметить, что файл трека лежит в кэше (для флага «скачано»).</summary>
         Task SetCachedAsync(string fileId, bool cached, CancellationToken ct);
 
+        /// <summary>
+        /// Пересчитать флаг «скачан» у всех треков библиотеки по живому кэшу.
+        /// Возвращает число изменённых записей.
+        ///
+        /// Зачем: флаг Cached хранится в library.json, но файл может исчезнуть
+        /// мимо приложения — «Очистить кэш», вытеснение по лимиту, удаление
+        /// руками. Тогда фильтр «Скачанные» показывал бы треки, которых на
+        /// диске нет. Пересчёт делает хранимый флаг честным.
+        /// </summary>
+        Task<int> RefreshCachedFlagsAsync(Func<string, bool> isCached, CancellationToken ct);
+
         Task<List<LocalPlaylistDto>> ListPlaylistsAsync(CancellationToken ct);
         Task<LocalPlaylistDto> CreatePlaylistAsync(string name, CancellationToken ct);
         Task RenamePlaylistAsync(string playlistId, string name, CancellationToken ct);
         Task DeletePlaylistAsync(string playlistId, CancellationToken ct);
-        Task AddToPlaylistAsync(string playlistId, string fileId, CancellationToken ct);
+        Task AddToPlaylistAsync(string playlistId, Track track, CancellationToken ct);
         Task RemoveFromPlaylistAsync(string playlistId, string fileId, CancellationToken ct);
         Task<List<Track>> GetPlaylistTracksAsync(string playlistId, CancellationToken ct);
     }

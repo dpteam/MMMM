@@ -143,6 +143,17 @@
   function goTo(i) {
     if (i < 0 || i >= queue.length) return;
     index = i;
+
+    // Синхронизируем позицию в перемешанном порядке.
+    //
+    // Без этого next()/prev() двигались от старой позиции: выбрал в списке
+    // трек №15 при включённом shuffle — «следующий» играл элемент по
+    // устаревшему указателю, часто тот же самый или уже сыгранный.
+    if (shuffle && shuffleOrder.length === queue.length) {
+      var pos = shuffleOrder.indexOf(i);
+      if (pos >= 0) shufflePos = pos;
+    }
+
     syncQueueState();
     load(queue[index]);
   }
@@ -170,6 +181,18 @@
     els.title.textContent = track.title || '';
     els.artist.textContent = track.artist || T('track.unknownArtist');
     els.dur.textContent = track.durationText || fmtTime(track.durationSeconds);
+
+    // Время и полоса сбрасываются при смене трека.
+    //
+    // Раньше они обновлялись только событием timeupdate, которого может не
+    // быть вовсе: автоплей заблокирован, трек недоступен, ошибка сети. Тогда
+    // новый трек показывался со временем и позицией предыдущего — «2:34» и
+    // полоса на 60 % у трека, который ещё не начинался.
+    if (!demoMode && els.seek) {
+      els.cur.textContent = '0:00';
+      els.seek.value = 0;
+      setRangeFill(els.seek, 0);
+    }
 
     // Демо: полоса заполнена на треть, чтобы было видно, как она выглядит.
     if (demoMode && els.seek) {
@@ -304,7 +327,25 @@
       return;
     }
     if (audio.paused) {
-      audio.play().catch(function () {
+      // После stop() источника нет: audio.play() отклонится с
+      // NotSupportedError, и пользователь увидит «Автозапуск запрещён» —
+      // хотя нажал play. Правильно — перезагрузить текущий трек.
+      var hasSource = audio.src || audio.currentSrc;
+
+      if (!hasSource) {
+        load(currentTrack);
+        return;
+      }
+
+      audio.play().catch(function (e) {
+        // NotSupportedError — это не блокировка автоплея, а битый источник.
+        // Честнее сказать «трек недоступен» и перейти дальше.
+        if (e && e.name === 'NotSupportedError') {
+          toast(T('player.unavailable'), 'error');
+          skipAfterError();
+          return;
+        }
+
         toast(T('player.autoplayBlocked'), 'warn');
       });
     } else {
@@ -316,9 +357,16 @@
     if (!queue.length) return;
 
     if (auto && repeat === 'one') {
-      audio.currentTime = 0;
-      audio.play().catch(function () {});
-      return;
+      // Повтор одного трека НЕ должен применяться к треку, который только
+      // что упал: он упадёт снова, и плеер замолчит навсегда — ни следующего
+      // трека, ни остановки с сообщением. При ошибке идём обычным путём.
+      if (failStreak > 0) {
+        // падаем ниже, к обычному переходу
+      } else {
+        audio.currentTime = 0;
+        audio.play().catch(function () {});
+        return;
+      }
     }
 
     var target = -1;

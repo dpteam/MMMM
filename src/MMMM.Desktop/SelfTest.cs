@@ -35,6 +35,7 @@ namespace MMMM.Desktop
             CheckAssets();
             CheckGenres();
             CheckCache();
+            CheckCultures();
             CheckWebViewRuntime();
             CheckServerAsync().GetAwaiter().GetResult();
 
@@ -255,6 +256,40 @@ namespace MMMM.Desktop
                 {
                     return true;
                 }
+            });
+        }
+
+        /// <summary>
+        /// Культуры, которые нужны WinForms.
+        ///
+        /// Это регрессия на реальный вылет: в инвариантном режиме
+        /// глобализации WinForms падал при смене раскладки клавиатуры с
+        /// CultureNotFoundException для языка 0x0419 (русский). Проверка
+        /// ловит возврат InvariantGlobalization=true в сборке — без неё
+        /// такой вылет виден только на машине с русской раскладкой и только
+        /// в момент переключения языка.
+        /// </summary>
+        private static void CheckCultures()
+        {
+            Console.WriteLine("культуры:");
+
+            Check("инвариантный режим выключен", () =>
+                !System.Globalization.CultureInfo.CurrentCulture.Equals(
+                    System.Globalization.CultureInfo.InvariantCulture) ||
+                System.Globalization.CultureInfo.GetCultures(
+                    System.Globalization.CultureTypes.AllCultures).Length > 1);
+
+            // 0x0419 — русский. Именно этот вызов падал в WinForms.
+            Check("CultureInfo для 0x0419 (русский)", () =>
+            {
+                var culture = System.Globalization.CultureInfo.GetCultureInfo(0x0419);
+                return culture != null && culture.LCID == 0x0419;
+            });
+
+            Check("CultureInfo для 0x0409 (английский)", () =>
+            {
+                var culture = System.Globalization.CultureInfo.GetCultureInfo(0x0409);
+                return culture != null && culture.LCID == 0x0409;
             });
         }
 

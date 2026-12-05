@@ -690,7 +690,15 @@
     }
     langSelect += '</select>';
 
-    var limits = [0, 536870912, 1073741824, 2147483648, 5368709120, 10737418240];
+    // 4294967296 (4 ГБ) — значение по умолчанию в SettingsStore. Раньше его
+    // не было в списке, и <select> молча выбирал первый пункт: свежая
+    // установка показывала «Без ограничения» при реальном лимите 4 ГБ.
+    // Текущее значение добавляем всегда, даже если его нет среди вариантов.
+    var limits = [0, 536870912, 1073741824, 2147483648, 4294967296, 5368709120, 10737418240];
+    var currentLimit = Number(s.cacheLimitBytes) || 0;
+    if (limits.indexOf(currentLimit) < 0) limits.push(currentLimit);
+    limits.sort(function (a, b) { return a - b; });
+
     var limitSelect = '<select class="input" data-change="setting" data-field="cacheLimitBytes" aria-label="' +
       esc(T('settings.cache.limit')) + '">';
     for (var c = 0; c < limits.length; c++) {
@@ -711,12 +719,31 @@
     }
     parallelSelect += '</select>';
 
-    var dirValue = s.downloadDir ? s.downloadDir : T('settings.dir.default');
-    var dirControl = '<div class="row" style="justify-content:flex-end">' +
-      '<input class="input" readonly value="' + esc(dirValue) + '" style="min-width:220px">' +
-      '<button class="btn btn--sm" data-action="pick-folder">' + I.folder + esc(T('settings.pick')) + '</button>' +
-      '<button class="btn btn--sm" data-action="reveal-folder">' + esc(T('settings.reveal')) + '</button>' +
-      '</div>';
+    // Если папка не выбрана, показываем РЕАЛЬНЫЙ путь по умолчанию, а не
+    // слова «папка по умолчанию»: человек должен видеть, куда упадут файлы,
+    // не открывая проводник наугад. Путь приходит из app.info (downloadDir).
+    var defaultDir = (data.appInfo && data.appInfo.downloadDir) || '';
+    var dirValue = s.downloadDir
+      ? s.downloadDir
+      : (defaultDir || T('settings.dir.default'));
+
+    // Лимит кэша уже собран выше (limits) — здесь только папка.
+
+    // На Android выбор папки и «показать в проводнике» невозможны:
+    // скачанное лежит во внутренней памяти приложения. Кнопки, которые
+    // гарантированно выдают ошибку, лучше не показывать вовсе — вместо них
+    // честная подпись, где лежат файлы.
+    var isAndroid = data.appInfo && data.appInfo.platform === 'android';
+
+    var dirControl = isAndroid
+      ? '<div class="row" style="justify-content:flex-end">' +
+          '<input class="input" readonly value="' + esc(dirValue) + '" style="min-width:220px">' +
+        '</div>'
+      : '<div class="row" style="justify-content:flex-end">' +
+          '<input class="input" readonly value="' + esc(dirValue) + '" style="min-width:220px">' +
+          '<button class="btn btn--sm" data-action="pick-folder">' + I.folder + esc(T('settings.pick')) + '</button>' +
+          '<button class="btn btn--sm" data-action="reveal-folder">' + esc(T('settings.reveal')) + '</button>' +
+        '</div>';
 
     var toggle = function (field, on, label) {
       return '<button class="switch" role="switch" aria-checked="' + (on ? 'true' : 'false') +
@@ -739,7 +766,6 @@
       settingField(T('settings.volume'), '', '<input class="range" type="range" min="0" max="100" step="1" value="' +
         volumePct + '" data-input="setting-volume" aria-label="' +
         esc(T('settings.volume')) + '" style="width:180px;--val:' + volumePct + '%">') +
-      settingField(T('settings.hq'), T('settings.hq.hint'), toggle('preferHq', !!s.preferHq, T('settings.hq'))) +
       '</div>' +
 
       '<div class="panel"><h2 class="panel__title">' + esc(T('settings.downloads')) + '</h2>' +
@@ -785,6 +811,16 @@
     if (!root) return;
 
     var scroll = root.scrollTop;
+
+    // Запоминаем, что было в фокусе: render() заменяет innerHTML целиком, и
+    // клавиатурный пользователь после «Показать ещё» или смены сортировки
+    // оказывался в начале документа. Возвращаем фокус на тот же элемент.
+    var active = document.activeElement;
+    var focusKey = null;
+    if (active && active !== root && root.contains(active)) {
+      focusKey = elementKey(active);
+    }
+
     var view = AppState.get().view;
     var html;
 
@@ -804,6 +840,29 @@
 
     root.innerHTML = html;
     if (opts.keepScroll) root.scrollTop = scroll;
+
+    if (focusKey) {
+      var candidates = root.querySelectorAll('[data-action], [data-tab], [data-field]');
+      for (var i = 0; i < candidates.length; i++) {
+        if (elementKey(candidates[i]) !== focusKey) continue;
+
+        try {
+          candidates[i].focus({ preventScroll: true });
+        } catch (e) {
+          // Старые WebView не знают preventScroll — фокус без него.
+          candidates[i].focus();
+        }
+
+        break;
+      }
+    }
+  }
+
+  // Ключ элемента для восстановления фокуса после перерисовки.
+  function elementKey(el) {
+    var d = el.dataset || {};
+    return [d.action || '', d.index || '', d.keyword || '', d.field || '',
+      d.q || '', d.tab || '', d.filter || ''].join('|');
   }
 
   function setNav(view) {
@@ -887,9 +946,27 @@
     }
   }
 
+  // Что делать при закрытии модалки без явного ответа (Esc, клик по фону,
+  // системная «назад» на Android). Без этого промис confirm/prompt висел
+  // вечно: замыкание с данными не освобождалось, а будущий код после await
+  // никогда бы не выполнился.
+  var modalCancel = null;
+
   function closeModal() {
     if (!modalRoot) return;
+
+    var cancel = modalCancel;
+    modalCancel = null;
+
     modalRoot.innerHTML = '';
+
+    if (cancel) {
+      try {
+        cancel();
+      } catch (e) {
+        // Отмена не должна ломать закрытие.
+      }
+    }
   }
 
   function openModal(cfg) {
@@ -923,6 +1000,16 @@
 
   function confirmDialog(title, text, okLabel, danger) {
     return new Promise(function (resolve) {
+      var done = false;
+
+      function finish(value) {
+        if (done) return;
+        done = true;
+        modalCancel = null;
+        closeModal();
+        resolve(value);
+      }
+
       var modal = openModal({
         title: title,
         body: '<p>' + esc(text) + '</p>',
@@ -930,12 +1017,15 @@
           '<button class="btn ' + (danger ? 'btn--danger' : 'btn--primary') + '" data-role="ok">' +
           esc(okLabel) + '</button>'
       });
+
+      // Закрытие любым способом (Esc, фон, «назад») считается отменой.
+      modalCancel = function () { finish(false); };
+
       modal.querySelector('[data-role="ok"]').addEventListener('click', function () {
-        closeModal();
-        resolve(true);
+        finish(true);
       });
       modal.addEventListener('click', function (e) {
-        if (e.target.closest('[data-modal-close]')) resolve(false);
+        if (e.target.closest('[data-modal-close]')) finish(false);
       });
     });
   }
@@ -1053,6 +1143,10 @@
     toast: toast,
     openModal: openModal,
     closeModal: closeModal,
+    // Регистрирует, что делать при закрытии модалки любым способом, кроме
+    // явной кнопки: Esc, клик по фону, системная «назад» на Android.
+    // Нужно промисам подтверждения/ввода — иначе они висят вечно.
+    setModalCancel: function (fn) { modalCancel = fn; },
     confirm: confirmDialog,
     data: data,
     getList: getList,

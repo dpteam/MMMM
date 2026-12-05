@@ -127,6 +127,7 @@ namespace MMMM.Core.Storage
                     _tracks[record.FileId] = record;
                 }
 
+                RefreshSavedSnapshot();
                 SaveLibraryLocked();
             }
             finally
@@ -147,6 +148,8 @@ namespace MMMM.Core.Storage
 
                 bool removed = _tracks.Remove(fileId);
                 bool playlistsChanged = false;
+
+                if (removed) RefreshSavedSnapshot();
 
                 // Трек уходит из всех локальных плейлистов: «висячий» fileId
                 // в плейлисте — это пустая строка в списке, которую нельзя
@@ -202,6 +205,49 @@ namespace MMMM.Core.Storage
 
                 record.Cached = cached;
                 SaveLibraryLocked();
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        public async Task<int> RefreshCachedFlagsAsync(Func<string, bool> isCached, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (isCached == null) return 0;
+
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                EnsureLoaded();
+
+                int changed = 0;
+
+                foreach (TrackRecord record in _tracks.Values)
+                {
+                    if (record == null || string.IsNullOrEmpty(record.FileId)) continue;
+
+                    bool actual;
+                    try
+                    {
+                        actual = isCached(record.FileId);
+                    }
+                    catch (Exception)
+                    {
+                        // Проверка кэша не должна валить список.
+                        continue;
+                    }
+
+                    if (record.Cached == actual) continue;
+
+                    record.Cached = actual;
+                    changed++;
+                }
+
+                if (changed > 0) SaveLibraryLocked();
+
+                return changed;
             }
             finally
             {
@@ -311,10 +357,13 @@ namespace MMMM.Core.Storage
             }
         }
 
-        public async Task AddToPlaylistAsync(string playlistId, string fileId, CancellationToken ct)
+        public async Task AddToPlaylistAsync(string playlistId, Track track, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(playlistId) || string.IsNullOrEmpty(fileId)) return;
+            if (string.IsNullOrEmpty(playlistId) || track == null) return;
+
+            string fileId = track.FileId;
+            if (string.IsNullOrEmpty(fileId)) return;
 
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -325,13 +374,46 @@ namespace MMMM.Core.Storage
                 if (record == null) return;
 
                 if (record.FileIds == null) record.FileIds = new List<string>();
+                if (record.Tracks == null) record.Tracks = new List<TrackRecord>();
+
+                bool changed = false;
 
                 // Без дублей: повторное нажатие «+» не должно плодить копии.
-                if (record.FileIds.Contains(fileId)) return;
+                if (!record.FileIds.Contains(fileId))
+                {
+                    record.FileIds.Add(fileId);
+                    changed = true;
+                }
 
-                record.FileIds.Add(fileId);
-                record.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                SavePlaylistsLocked();
+                // Снимок метаданных: трек может отсутствовать в библиотеке
+                // (кнопка «+» есть в жанре, поиске, чарте), и тогда плейлист
+                // показывал пустоту, хотя трек добавлен. Обновляем снимок,
+                // чтобы правки названия на сервере доезжали до плейлиста.
+                TrackRecord snapshot = null;
+                for (int i = 0; i < record.Tracks.Count; i++)
+                {
+                    if (string.Equals(record.Tracks[i].FileId, fileId, StringComparison.Ordinal))
+                    {
+                        snapshot = record.Tracks[i];
+                        break;
+                    }
+                }
+
+                if (snapshot == null)
+                {
+                    snapshot = new TrackRecord();
+                    snapshot.FileId = fileId;
+                    record.Tracks.Add(snapshot);
+                    changed = true;
+                }
+
+                ApplyMetadata(snapshot, track);
+
+                if (changed)
+                {
+                    record.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    SavePlaylistsLocked();
+                }
             }
             finally
             {
@@ -353,6 +435,17 @@ namespace MMMM.Core.Storage
                 if (record == null || record.FileIds == null) return;
 
                 if (!record.FileIds.Remove(fileId)) return;
+
+                // Снимок тоже убираем: иначе он останется в файле мусором и
+                // при повторном добавлении покажет устаревшие метаданные.
+                if (record.Tracks != null)
+                {
+                    for (int i = record.Tracks.Count - 1; i >= 0; i--)
+                    {
+                        if (string.Equals(record.Tracks[i].FileId, fileId, StringComparison.Ordinal))
+                            record.Tracks.RemoveAt(i);
+                    }
+                }
 
                 record.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 SavePlaylistsLocked();
@@ -378,10 +471,34 @@ namespace MMMM.Core.Storage
 
                 // Порядок из плейлиста, а не из библиотеки: пользователь его
                 // задал сам. Отсутствующие в библиотеке — молча пропускаем.
+                // Снимок из плейлиста — приоритетнее библиотеки: трек мог быть
+                // добавлен в плейлист, минуя «Библиотеку».
                 for (int i = 0; i < record.FileIds.Count; i++)
                 {
+                    string fileId = record.FileIds[i];
+
+                    TrackRecord snapshot = null;
+                    if (record.Tracks != null)
+                    {
+                        for (int j = 0; j < record.Tracks.Count; j++)
+                        {
+                            if (string.Equals(record.Tracks[j].FileId, fileId, StringComparison.Ordinal))
+                            {
+                                snapshot = record.Tracks[j];
+                                break;
+                            }
+                        }
+                    }
+
+                    if (snapshot != null)
+                    {
+                        result.Add(ToTrack(snapshot));
+                        continue;
+                    }
+
+                    // Старый файл без снимков: метаданные берём из библиотеки.
                     TrackRecord track;
-                    if (_tracks.TryGetValue(record.FileIds[i], out track)) result.Add(ToTrack(track));
+                    if (_tracks.TryGetValue(fileId, out track)) result.Add(ToTrack(track));
                 }
                 return result;
             }
@@ -395,14 +512,59 @@ namespace MMMM.Core.Storage
         //  Загрузка/сохранение (вызывать только под _gate)
         // ------------------------------------------------------------------
 
+        /// <summary>
+        /// Снимок fileId сохранённых треков — БЕЗ async.
+        ///
+        /// Нужен качалке: при чистке кэша по лимиту она обязана знать, что
+        /// удалять нельзя. Вызывается из фонового потока, поэтому отдаём
+        /// готовый неизменяемый снимок, а не сам словарь: словарь живёт под
+        /// семафором, и читать его снаружи нельзя.
+        ///
+        /// Ссылка обновляется после каждой мутации (внутри семафора), чтение
+        /// ссылки атомарно.
+        /// </summary>
+        public IReadOnlyCollection<string> SavedFileIdsSnapshot()
+        {
+            HashSet<string> snapshot = _savedSnapshot;
+            return snapshot ?? (IReadOnlyCollection<string>)Array.Empty<string>();
+        }
+
+        private void RefreshSavedSnapshot()
+        {
+            // Копия: вызывающий может держать её сколько угодно.
+            _savedSnapshot = new HashSet<string>(_tracks.Keys, StringComparer.Ordinal);
+        }
+
+        private volatile HashSet<string> _savedSnapshot;
+
+        /// <summary>
+        /// Библиотека не прочиталась — писать нельзя, иначе затрём файл,
+        /// который не смогли разобрать. Ставится в EnsureLoaded.
+        /// </summary>
+        private bool _writeBlocked;
+
         private void EnsureLoaded()
         {
             if (_tracks != null && _playlists != null) return;
 
             if (_tracks == null)
             {
-                LibraryFileModel model = JsonFile.Load<LibraryFileModel>(
-                    _libraryPath, delegate { return new LibraryFileModel(); });
+                LibraryFileModel model;
+
+                try
+                {
+                    model = JsonFile.Load<LibraryFileModel>(
+                        _libraryPath, delegate { return new LibraryFileModel(); });
+                }
+                catch (Exception ex)
+                {
+                    // Файл есть, но не читается (залочен, нет прав). Загружать
+                    // пустоту нельзя: следующее сохранение затрёт библиотеку.
+                    // Помечаем и работаем «в памяти», но не пишем.
+                    Log.Error("LIB", "библиотека не прочитана, запись отключена: " + ex.Message);
+                    _writeBlocked = true;
+                    model = new LibraryFileModel();
+                }
 
                 if (model == null || model.Tracks == null) model = new LibraryFileModel();
 
@@ -417,6 +579,7 @@ namespace MMMM.Core.Storage
                 }
 
                 _tracks = map;
+                RefreshSavedSnapshot();
             }
 
             if (_playlists == null)
@@ -444,6 +607,14 @@ namespace MMMM.Core.Storage
 
         private void SaveLibraryLocked()
         {
+            if (_writeBlocked)
+            {
+                // Библиотека не прочиталась при старте. Писать нельзя: это
+                // затрёт файл, который мы не смогли разобрать.
+                Log.Warn("LIB", "сохранение библиотеки пропущено: файл не был прочитан");
+                return;
+            }
+
             LibraryFileModel model = new LibraryFileModel();
             model.Version = FileVersion;
             model.Tracks = new List<TrackRecord>(_tracks.Count);
@@ -647,6 +818,20 @@ namespace MMMM.Core.Storage
             public long CreatedAt;
             public long UpdatedAt;
             public List<string> FileIds = new List<string>();
+
+            /// <summary>
+            /// Снимки метаданных треков плейлиста.
+            ///
+            /// Зачем: в плейлист можно добавить трек, которого нет в
+            /// библиотеке (кнопка «+» есть у каждой строки — в жанре, поиске,
+            /// чарте). Раньше хранился только fileId, а метаданные брались из
+            /// библиотеки — и плейлист показывал пустоту, хотя трек добавлен.
+            /// Снимок решает это, не засоряя «Библиотеку».
+            ///
+            /// Старые playlists.json без этого поля читаются нормально:
+            /// список пуст, и метаданные берутся из библиотеки, как раньше.
+            /// </summary>
+            public List<TrackRecord> Tracks = new List<TrackRecord>();
         }
     }
 }

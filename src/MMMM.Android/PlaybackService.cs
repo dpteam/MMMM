@@ -32,6 +32,13 @@ namespace MMMM.Droid
     /// </summary>
     [Service(
         Exported = false,
+        // Сервис должен умирать вместе с задачей — иначе свайп приложения из
+        // «недавних» убивает Activity и WebView (звук пропадает), а сервис
+        // продолжает жить: в шторке висит уведомление с треком и кнопками,
+        // которые уже никуда не ведут, процесс не выгружается и жжёт батарею.
+        //
+        // Атрибута StopWithTask в биндинге .NET Android нет, поэтому это
+        // делает переопределённый OnTaskRemoved ниже.
         ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeMediaPlayback)]
     public sealed class PlaybackService : Service
     {
@@ -93,7 +100,18 @@ namespace MMMM.Droid
 
         public override StartCommandResult OnStartCommand(Intent intent, StartCommandFlags flags, int startId)
         {
-            string action = intent?.Action ?? "";
+            // intent == null — сервис перезапустила система после того, как
+            // процесс выгрузили. Звук живёт в WebView, а его больше нет:
+            // показывать уведомление не о чем. Сразу выходим, иначе в шторке
+            // висит «MMMM играет музыку» без трека и с мёртвыми кнопками.
+            if (intent == null)
+            {
+                Log.Info(Tag, "перезапуск без UI — останавливаюсь");
+                StopSelf();
+                return StartCommandResult.NotSticky;
+            }
+
+            string action = intent.Action ?? "";
 
             EnsureForeground();
 
@@ -103,10 +121,25 @@ namespace MMMM.Droid
             if (action == ActionToggle || action == ActionNext || action == ActionPrev)
             {
                 Raise(action);
-                return StartCommandResult.Sticky;
+                return StartCommandResult.NotSticky;
             }
 
-            return StartCommandResult.Sticky;
+            // NotSticky, а не Sticky: воспроизведение не переживает смерть
+            // процесса, значит и сервис перезапускать незачем.
+            return StartCommandResult.NotSticky;
+        }
+
+        /// <summary>
+        /// Задачу убрали из «недавних» — гасим всё.
+        ///
+        /// Дублирует StopWithTask, но работает и там, где атрибут
+        /// игнорируется прошивкой.
+        /// </summary>
+        public override void OnTaskRemoved(Intent rootIntent)
+        {
+            Log.Info(Tag, "задача закрыта — останавливаюсь");
+            StopSelf();
+            base.OnTaskRemoved(rootIntent);
         }
 
         private void Raise(string action)
@@ -404,7 +437,15 @@ namespace MMMM.Droid
 
         private Notification BuildNotification(PlaybackInfo info, Bitmap cover)
         {
-            var builder = new Notification.Builder(this, ChannelId)
+            // Конструктор с channelId появился только в API 26, а minSdk у
+            // проекта — 24. На Android 7 вызов бросал NoSuchMethodError,
+            // EnsureForeground ловил его и оставлял _foreground = false:
+            // медиа-уведомления не было вообще, ни кнопок, ни шторки.
+            Notification.Builder builder = Build.VERSION.SdkInt >= BuildVersionCodes.O
+                ? new Notification.Builder(this, ChannelId)
+                : new Notification.Builder(this).SetPriority((int)NotificationPriority.Low);
+
+            builder
                 .SetContentTitle(info.HasTrack ? info.Title : GetString(Resource.String.notification_playing))
                 .SetContentText(info.HasTrack ? (info.Artist ?? "") : "")
                 // Маленькая иконка — только силуэт. Полноцветный логотип

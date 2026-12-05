@@ -53,7 +53,11 @@ Section "build"
 if ($SkipBuild) {
     Write-Host "  [skip] build (-SkipBuild)"
 } else {
-    $exe = Join-Path $root 'bin\MMMM.Desktop\net10.0-windows\MMMM.exe'
+    # Ищем exe, а не хардкодим путь: TFM у Desktop — net10.0-windows10.0.17763.0,
+    # и после смены TFM проверка молча падала («exe produced»), хотя сборка цела.
+    $exe = Get-ChildItem (Join-Path $root 'bin\MMMM.Desktop') -Recurse -Filter 'MMMM.exe' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\Debug\\' -and $_.FullName -notmatch '\\win-x64\\' } |
+        Select-Object -First 1 -ExpandProperty FullName
 
     Push-Location $root
     $output = & dotnet build MMMM.slnx -c Debug -v quiet --nologo 2>&1

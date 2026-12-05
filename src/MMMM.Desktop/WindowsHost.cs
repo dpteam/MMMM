@@ -56,11 +56,17 @@ namespace MMMM.Desktop
 
             // UseShellExecute обязателен: иначе Process.Start попытается
             // выполнить строку как файл и упадёт с Win32Exception.
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            //
+            // using: Process держит хэндл и реализует IDisposable. Без него
+            // каждое «открыть ссылку» оставляло хэндл до финализации.
+            using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = url,
                 UseShellExecute = true
-            });
+            }))
+            {
+                // Объект нужен только для запуска.
+            }
 
             return Task.CompletedTask;
         }
@@ -68,7 +74,14 @@ namespace MMMM.Desktop
         public Task<string> PickFolderAsync(CancellationToken ct)
         {
             // FolderBrowserDialog обязан создаваться в STA-потоке, а вызов
-            // приходит из потока моста. Поэтому — через Invoke на UI-поток.
+            // приходит из потока моста (Task.Run). Поэтому — через Invoke
+            // на UI-поток главного окна.
+            //
+            // Раньше здесь брался Form.ActiveForm, и это ломалось: если окно
+            // не в фокусе (а после клика по кнопке в WebView оно вполне
+            // может быть неактивно), ActiveForm == null, действие выполнялось
+            // прямо в фоновом потоке, и диалог либо не показывался, либо
+            // вёл себя непредсказуемо. Теперь ссылка на окно хранится.
             string result = "";
 
             Action show = () =>
@@ -78,15 +91,86 @@ namespace MMMM.Desktop
                     dialog.Description = "Куда складывать скачанную музыку";
                     dialog.UseDescriptionForTitle = true;
                     dialog.ShowNewFolderButton = true;
+                    dialog.SelectedPath = CurrentDownloadDir();
 
-                    if (dialog.ShowDialog() == DialogResult.OK)
+                    if (dialog.ShowDialog(_owner) == DialogResult.OK)
                         result = dialog.SelectedPath ?? "";
                 }
             };
 
             RunOnUi(show);
 
+            if (result.Length == 0) return Task.FromResult("");
+
+            // Проверяем, что туда действительно можно писать. Иначе человек
+            // выберет папку, увидит «сохранено», а файлы молча уедут в
+            // каталог по умолчанию.
+            EnsureWritable(result);
+
             return Task.FromResult(result);
+        }
+
+        /// <summary>
+        /// Окно, которому принадлежат диалоги. Ставится из Program после
+        /// создания формы: до этого момента UI-потока ещё нет.
+        /// </summary>
+        public void AttachOwner(Form owner)
+        {
+            _owner = owner;
+        }
+
+        private Form _owner;
+
+        /// <summary>
+        /// Откуда взять текущий каталог скачивания. Ставится окном.
+        ///
+        /// Раньше путь собирался здесь вручную (%LOCALAPPDATA%\MMMM\downloads)
+        /// и не учитывал ни выбор пользователя, ни portable-режим: диалог
+        /// каждый раз открывался в каталоге, куда ничего не качается.
+        /// </summary>
+        public Func<string> CurrentDownloadDirProvider { get; set; }
+
+        private string CurrentDownloadDir()
+        {
+            try
+            {
+                Func<string> provider = CurrentDownloadDirProvider;
+                if (provider != null)
+                {
+                    string value = provider();
+                    if (!string.IsNullOrEmpty(value)) return value;
+                }
+
+                return AppPaths.DownloadsDir;
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
+
+        /// <summary>
+        /// Проверить, что в каталог можно писать. Создаём и сразу удаляем
+        /// пустой файл: права, отключённый диск и «только чтение» ловятся
+        /// здесь, а не в момент, когда пользователь ждёт скачанный трек.
+        /// </summary>
+        private static void EnsureWritable(string path)
+        {
+            try
+            {
+                Directory.CreateDirectory(path);
+
+                string probe = Path.Combine(path, ".mmmm-write-test");
+                using (var fs = File.Create(probe, 1, FileOptions.DeleteOnClose))
+                {
+                    fs.WriteByte(0);
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    "В выбранную папку нельзя записать: " + ex.Message, ex);
+            }
         }
 
         public Task RevealFolderAsync(string path, CancellationToken ct)
@@ -106,25 +190,49 @@ namespace MMMM.Desktop
                 return Task.CompletedTask;
             }
 
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "explorer.exe",
                 Arguments = "\"" + path + "\"",
                 UseShellExecute = true
-            });
+            }))
+            {
+                // explorer.exe живёт сам, объект нужен только для запуска.
+            }
 
             return Task.CompletedTask;
         }
 
         /// <summary>
-        /// На Windows ничего не нужно: окно не выгружается, звук идёт из
-        /// WebView2 и живёт, пока жив процесс. Системный плеер тут не нужен —
-        /// управление есть в самом окне.
+        /// На Windows ничего не нужно для foreground-сервиса: окно не
+        /// выгружается, звук идёт из WebView2 и живёт, пока жив процесс.
+        ///
+        /// Но информацию о треке забирает трей — чтобы в подсказке было
+        /// видно, что играет, не открывая окно.
         /// </summary>
         public Task SetPlayingAsync(PlaybackInfo info, CancellationToken ct)
         {
+            Action<PlaybackInfo> sink = NowPlayingSink;
+
+            if (sink != null && info != null)
+            {
+                try
+                {
+                    sink(info);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("HOST", "now playing: " + ex.Message);
+                }
+            }
+
             return Task.CompletedTask;
         }
+
+        /// <summary>
+        /// Куда сообщать, что играет. Ставится окном после создания трея.
+        /// </summary>
+        public Action<PlaybackInfo> NowPlayingSink { get; set; }
 
         /// <summary>
         /// Проверка сети дешёвым запросом к самому mail.ru.
@@ -154,11 +262,20 @@ namespace MMMM.Desktop
             }
         }
 
-        private static void RunOnUi(Action action)
+        private void RunOnUi(Action action)
         {
-            Form target = Form.ActiveForm;
+            Form target = _owner;
 
-            if (target != null && target.InvokeRequired)
+            if (target == null || target.IsDisposed)
+                throw new InvalidOperationException("Окно приложения недоступно");
+
+            // Хэндл нужен для Invoke. К моменту вызова он уже создан —
+            // человек нажал кнопку в интерфейсе, — но проверяем явно,
+            // чтобы не получить InvalidOperationException из Invoke.
+            if (!target.IsHandleCreated)
+                target.CreateControl();
+
+            if (target.InvokeRequired)
                 target.Invoke(action);
             else
                 action();

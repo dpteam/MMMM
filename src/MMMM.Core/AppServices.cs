@@ -36,11 +36,25 @@ namespace MMMM.Core
 
         public BridgeDispatcher Dispatcher { get; }
 
+        /// <summary>
+        /// Платформенный хост. Нужен окну, чтобы подписаться на «что играет»
+        /// для подсказки в трее.
+        /// </summary>
+        public IPlatformHost Host { get; }
+
+        /// <summary>
+        /// Настройки. Окну нужны, чтобы диалог выбора папки открывался на
+        /// текущем каталоге скачивания, а не на захардкоженном.
+        /// </summary>
+        public ISettingsStore Settings { get; }
+
         public AppServices(IPlatformHost host)
         {
+            Host = host;
             AppPaths.EnsureCreated();
 
             _settings = new SettingsStore();
+            Settings = _settings;
             // Синхронно: настройки нужны до первого запроса UI, а async
             // загрузка в конструкторе — источник гонок при старте.
             _settings.LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -58,6 +72,10 @@ namespace MMMM.Core
                 _cache,
                 AppPaths.DownloadsDir,
                 () => _settings.Current);
+
+            // Кэш чистится по лимиту из настроек, но сохранённые треки
+            // не удаляются: библиотека важнее свободного места.
+            _downloads.KeepProvider = _library.SavedFileIdsSnapshot;
 
             _server = new MediaServer(_cache, _catalog);
             _search = new SearchService(_catalog, _library, _http);

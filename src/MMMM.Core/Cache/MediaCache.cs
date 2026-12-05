@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using MMMM.Core.Abstractions;
 using MMMM.Core.Ipc;
+using MMMM.Core.Storage;
 
 namespace MMMM.Core.Cache
 {
@@ -27,6 +28,7 @@ namespace MMMM.Core.Cache
     {
         /// <summary>Расширение готового файла.</summary>
         private const string FileExt = ".mp3";
+        private const string PartExt = ".part";
 
         /// <summary>
         /// Суффикс недокачанного файла. Именно суффикс, а не замена расширения:
@@ -248,6 +250,8 @@ namespace MMMM.Core.Cache
             // «удалить весь кэш» при каждом старте.
             if (limitBytes <= 0) return 0;
 
+            int removedParts = RemoveOrphanedParts();
+
             List<FileInfo> files = CollectCommittedFiles();
 
             long total = 0;
@@ -293,6 +297,27 @@ namespace MMMM.Core.Cache
 
                 total -= size;
                 removed++;
+            }
+
+            return removed + removedParts;
+        }
+
+        /// <summary>
+        /// Удалить .part-файлы старше суток. Возвращает число удалённых.
+        /// </summary>
+        private int RemoveOrphanedParts()
+        {
+            List<FileInfo> parts = CollectOrphanedParts();
+            int removed = 0;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (TryDeleteFile(parts[i].FullName)) removed++;
+            }
+
+            if (removed > 0)
+            {
+                Log.Info("CACHE", "удалено брошенных .part: " + removed);
             }
 
             return removed;
@@ -361,6 +386,59 @@ namespace MMMM.Core.Cache
         /// цепляет и «.mp3.part», а на Android поведение зависит от ФС.
         /// Сравнение по концу имени одинаково предсказуемо везде.
         /// </summary>
+        /// <summary>
+        /// Собрать «осиротевшие» .part-файлы — недокачанные куски.
+        ///
+        /// Зачем отдельно: .part не попадает в CollectCommittedFiles (тот
+        /// ищет .mp3), поэтому не считался в GetStats и не удалялся ни
+        /// лимитом, ни «Очистить кэш». Пользователь отменял 30 загрузок —
+        /// и 300 МБ лежали навсегда, а настройки показывали «0 Б».
+        ///
+        /// Удаляем только те, что старше суток: свежий .part — это
+        /// незавершённая загрузка, которую можно докачать, её трогать нельзя.
+        /// </summary>
+        private List<FileInfo> CollectOrphanedParts()
+        {
+            List<FileInfo> result = new List<FileInfo>();
+            Stack<string> pending = new Stack<string>();
+            pending.Push(_root);
+
+            DateTime threshold = DateTime.UtcNow.AddDays(-1);
+
+            while (pending.Count > 0)
+            {
+                string dir = pending.Pop();
+
+                string[] subdirs;
+                try { subdirs = Directory.GetDirectories(dir); }
+                catch (Exception) { subdirs = Array.Empty<string>(); }
+
+                for (int i = 0; i < subdirs.Length; i++) pending.Push(subdirs[i]);
+
+                string[] files;
+                try { files = Directory.GetFiles(dir); }
+                catch (Exception) { continue; }
+
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string path = files[i];
+                    if (!path.EndsWith(PartExt, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    try
+                    {
+                        FileInfo info = new FileInfo(path);
+                        if (info.Exists && info.LastWriteTimeUtc < threshold) result.Add(info);
+                    }
+                    catch (Exception)
+                    {
+                        // Файл исчез между перечислением и проверкой.
+                    }
+                }
+            }
+
+            return result;
+        }
+
         private List<FileInfo> CollectCommittedFiles()
         {
             List<FileInfo> result = new List<FileInfo>();

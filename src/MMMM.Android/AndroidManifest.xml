@@ -3,23 +3,24 @@
 
   <!--
     Интернет — единственное, что нужно для каталога и музыки.
-    WAKE_LOCK — чтобы звук не останавливался при блокировке экрана.
     FOREGROUND_SERVICE + MEDIA_PLAYBACK — музыка продолжается в фоне.
     POST_NOTIFICATIONS — с API 33 без него foreground-уведомление не видно,
     и система убивает сервис.
-    READ_MEDIA_AUDIO / WRITE_EXTERNAL_STORAGE — только для экспорта
-    скачанного в общую папку «Музыка». На новых Android это SAF, разрешение
-    нужно на старых.
+    ACCESS_NETWORK_STATE — проверка «есть ли сеть» через ConnectivityManager.
+
+    Чего здесь НЕТ и почему:
+      * WAKE_LOCK — не берём; звук идёт из WebView, а экран/system sleep
+        Android обрабатывает сам для foreground-сервиса;
+      * READ_MEDIA_AUDIO и WRITE_EXTERNAL_STORAGE — экспорта в общую папку
+        «Музыка» пока нет, скачанное лежит внутри приложения. Объявлять
+        разрешение на медиафайлы, не используя его, — лишний вопрос от
+        пользователя и от Play Protect.
   -->
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-                   android:maxSdkVersion="28" />
 
   <!--
     ВАЖНО: здесь НЕТ <activity> и <service>.

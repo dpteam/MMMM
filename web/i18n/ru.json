@@ -119,8 +119,6 @@
   "settings.language": "Язык",
   "settings.playback": "Воспроизведение",
   "settings.volume": "Громкость",
-  "settings.hq": "Только HQ",
-  "settings.hq.hint": "Выбирать HQ-версию, если она есть",
   "settings.downloads": "Загрузки",
   "settings.dir": "Папка скачивания",
   "settings.dir.hint": "Куда складывать файлы для экспорта",

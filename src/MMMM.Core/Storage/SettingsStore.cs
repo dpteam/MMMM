@@ -59,10 +59,24 @@ namespace MMMM.Core.Storage
             ct.ThrowIfCancellationRequested();
 
             SettingsDto loaded;
+
             lock (_ioLock)
             {
                 ct.ThrowIfCancellationRequested();
-                loaded = JsonFile.Load<SettingsDto>(_path, CreateDefaults);
+
+                try
+                {
+                    loaded = JsonFile.Load<SettingsDto>(_path, CreateDefaults);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+                {
+                    // Настройки — не пользовательские данные: потерять их
+                    // неприятно, но пережить можно, а не запуститься — нельзя.
+                    // Работаем на дефолтах и разрешаем запись: иначе смена
+                    // темы/громкости в этой сессии не сохранится вообще.
+                    Log.Error("STORE", "настройки не прочитаны, взяты по умолчанию: " + ex.Message);
+                    loaded = CreateDefaults();
+                }
             }
 
             Normalize(loaded);
@@ -90,11 +104,17 @@ namespace MMMM.Core.Storage
             {
                 ct.ThrowIfCancellationRequested();
                 JsonFile.Save(_path, copy);
-            }
 
-            lock (_sync)
-            {
-                _current = copy;
+                // _current присваиваем ПОД ТЕМ ЖЕ локом, что и запись.
+                //
+                // Раньше это было отдельным lock (_sync) после записи: два
+                // параллельных сохранения могли лечь на диск в одном порядке,
+                // а в память — в обратном. UI показывал A, после перезапуска
+                // читалось B, и ошибки в журнале не было ни одной.
+                lock (_sync)
+                {
+                    _current = copy;
+                }
             }
 
             return Task.CompletedTask;
@@ -109,7 +129,6 @@ namespace MMMM.Core.Storage
             // профиля на другой компьютер он станет неверным.
             dto.DownloadDir = "";
             dto.OrganizeByArtist = true;
-            dto.PreferHq = true;
             dto.MaxParallelDownloads = DefaultMaxParallelDownloads;
             dto.Theme = "dark";
             dto.Language = "ru";
@@ -156,7 +175,6 @@ namespace MMMM.Core.Storage
             copy.CacheLimitBytes = source.CacheLimitBytes;
             copy.DownloadDir = source.DownloadDir;
             copy.OrganizeByArtist = source.OrganizeByArtist;
-            copy.PreferHq = source.PreferHq;
             copy.MaxParallelDownloads = source.MaxParallelDownloads;
             copy.Theme = source.Theme;
             copy.Language = source.Language;

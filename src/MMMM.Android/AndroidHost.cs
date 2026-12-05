@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.App;
@@ -8,6 +7,7 @@ using Android.Content;
 using Android.Net;
 using Android.OS;
 using MMMM.Core.Abstractions;
+using MMMM.Core.Ipc;
 using MMMM.Core.Storage;
 using Log = MMMM.Core.Storage.Log;
 
@@ -25,8 +25,6 @@ namespace MMMM.Droid
         private const string Tag = "MMMM";
 
         private readonly Activity _activity;
-        private readonly HttpClient _probe =
-            new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
 
         public AndroidHost(Activity activity)
         {
@@ -58,34 +56,28 @@ namespace MMMM.Droid
 
         /// <summary>
         /// На Android «выбрать любой каталог» требует SAF с постоянным
-        /// разрешением и отдельным диалогом. Это отдельная задача; пока
-        /// возвращаем пустую строку, и UI честно оставляет каталог по
-        /// умолчанию вместо того, чтобы делать вид, что выбор сработал.
+        /// разрешением и отдельным диалогом — это отдельная задача.
+        ///
+        /// Но молчать нельзя: раньше метод возвращал пустую строку, UI на неё
+        /// никак не реагировал, и кнопка выглядела сломанной. Теперь бросаем
+        /// понятную ошибку — UI покажет её текстом по коду.
         /// </summary>
         public Task<string> PickFolderAsync(CancellationToken ct)
         {
-            Log.Info(Tag, "выбор каталога на Android не поддерживается, используется каталог приложения");
-            return Task.FromResult("");
+            throw new MusicApiException(
+                BridgeContract.ErrorCodes.Unavailable,
+                "На Android скачанное хранится во внутренней памяти приложения; выбор папки появится позже");
         }
 
         public Task RevealFolderAsync(string path, CancellationToken ct)
         {
-            // Показать папку можно только через файловый менеджер, а его
-            // может не быть. Открываем приложение «Файлы» на нашем каталоге,
-            // а если не вышло — молчим: это не критичная операция.
-            try
-            {
-                var intent = new Intent(Intent.ActionView);
-                intent.SetDataAndType(global::Android.Net.Uri.Parse("content://com.android.externalstorage.documents/root/primary"), "*/*");
-                intent.AddFlags(ActivityFlags.NewTask);
-                _activity.StartActivity(intent);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn(Tag, "reveal: " + ex.Message);
-            }
-
-            return Task.CompletedTask;
+            // Показать можно только внутренний каталог приложения, а его
+            // системный файловый менеджер не открывает (нужен FileProvider).
+            // Честнее сказать об этом, чем открыть корень памяти, где
+            // скачанного нет.
+            throw new MusicApiException(
+                BridgeContract.ErrorCodes.Unavailable,
+                "Скачанное лежит во внутренней памяти приложения и не открывается файловым менеджером");
         }
 
         /// <summary>

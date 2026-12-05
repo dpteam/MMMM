@@ -62,6 +62,9 @@ namespace MMMM.Droid
         private AppServices _services;
         private AndroidHost _host;
 
+        /// <summary>Подписка на статическое Log.Line. Снимается в OnDestroy.</summary>
+        private Action<string> _logSink;
+
         protected override void OnCreate(Bundle savedInstanceState)
         {
             base.OnCreate(savedInstanceState);
@@ -72,7 +75,12 @@ namespace MMMM.Droid
             // файл, а файл в Release-сборке недоступен (run-as работает
             // лишь для debuggable). Именно так чёрный экран превращается в
             // «непонятно, что сломалось» — грабля, знакомая по AutoZapret.
-            Log.Line += line =>
+            // Делегат хранится в поле: подписка на СТАТИЧЕСКОЕ событие обязана
+            // быть парной. Раньше был лямбда-литерал, снять его в OnDestroy
+            // невозможно, и при каждом пересоздании Activity (смена языка,
+            // «не хранить активности») каждая строка журнала уходила в logcat
+            // ещё раз — диагностика превращалась в шум.
+            _logSink = line =>
             {
                 try
                 {
@@ -83,6 +91,8 @@ namespace MMMM.Droid
                     // logcat может быть недоступен — не повод падать.
                 }
             };
+
+            Log.Line += _logSink;
 
             Log.Info(Tag, "onCreate");
 
@@ -436,6 +446,23 @@ namespace MMMM.Droid
         {
             PlaybackService.Command -= OnPlayerCommand;
 
+            if (_logSink != null)
+            {
+                Log.Line -= _logSink;
+                _logSink = null;
+            }
+
+            // Сервис держит процесс живым, а звука больше нет — WebView
+            // уничтожается ниже. Останавливаем явно, не полагаясь только на
+            // OnTaskRemoved: Activity может умереть и без закрытия задачи.
+            try
+            {
+                StopService(new Intent(this, typeof(PlaybackService)));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(Tag, "остановка сервиса: " + ex.Message);
+            }
             try
             {
                 _services?.StopAsync(CancellationToken.None).GetAwaiter().GetResult();

@@ -119,8 +119,6 @@
   "settings.language": "Language",
   "settings.playback": "Playback",
   "settings.volume": "Volume",
-  "settings.hq": "HQ only",
-  "settings.hq.hint": "Pick the HQ version when available",
   "settings.downloads": "Downloads",
   "settings.dir": "Download folder",
   "settings.dir.hint": "Where exported files are stored",

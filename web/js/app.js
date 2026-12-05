@@ -399,9 +399,12 @@
     try {
       var res = await api.genres();
       UI.data.genres = Array.isArray(res) ? res : (res && res.items) || [];
+      UI.data.genresState = null;
     } catch (e) {
       UI.data.genres = [];
-      UI.toast(errorText(e), 'error');
+      // Ошибку запоминаем для экрана: жанры — стартовый экран, и «пусто»
+      // здесь читается как «приложение сломалось», а не «нет сети».
+      UI.data.genresState = { loadError: errorText(e) };
     } finally {
       UI.data.genresLoading = false;
       if (AppState.get().view === 'genres') UI.render();
@@ -435,8 +438,16 @@
     }
 
     // Описание жанра и похожие жанры не критичны: если не пришли — живём.
-    api.genreInfo(g.keyword).then(function (info) {
-      if (UI.data.genre.keyword !== g.keyword) return;
+    //
+    // keyword снимаем в локальную переменную ДО запроса. Раньше проверка
+    // сравнивала UI.data.genre.keyword с g.keyword, а это один и тот же
+    // объект: к моменту ответа оба уже указывали на новый жанр, условие было
+    // всегда ложным. Быстрое переключение Rock → Jazz показывало в Jazz
+    // похожие жанры от Rock, и клики уводили не туда.
+    var infoKeyword = g.keyword;
+
+    api.genreInfo(infoKeyword).then(function (info) {
+      if (UI.data.genre.keyword !== infoKeyword) return;
       UI.data.genre.info = info || null;
       if (AppState.get().view === 'genre') UI.render({ keepScroll: true });
     }).catch(function () {});
@@ -505,8 +516,15 @@
       if (!items.length) g.hasMore = false;
 
       if (tab === 'tracks') AppState.set({ tracks: g.items.slice() });
+
+      // Успех снимает прошлую ошибку: иначе экран останется с «Повторить»
+      // даже когда данные уже пришли.
+      g.loadError = null;
     } catch (e) {
-      UI.toast(errorText(e), 'error');
+      // Запоминаем ошибку для экрана, а не только для тоста. Тост живёт три
+      // секунды, а человек, у которого нет сети, видел «Здесь пусто.
+      // Попробуйте другой жанр» — и шёл искать причину не там.
+      g.loadError = errorText(e);
       g.hasMore = false;
     } finally {
       g.loading = false;
@@ -538,7 +556,14 @@
     }
 
     try {
-      p.meta = await api.playlistGet(id);
+      var meta = await api.playlistGet(id);
+
+      // Проверка после await: пока грузилось, могли открыть другой альбом.
+      // Без неё ответ по старому id клал в p.meta обложку и название чужого
+      // плейлиста — шапка от одного, список от другого.
+      if (UI.data.playlist.id !== id) return;
+
+      p.meta = meta;
       if (AppState.get().view === 'playlist') UI.render({ keepScroll: true });
       await loadPlaylistPage(true);
     } catch (e) {
@@ -608,7 +633,13 @@
     }
 
     try {
-      a.meta = await api.artistGet(q);
+      var meta = await api.artistGet(q);
+
+      // Та же защита, что у плейлиста: ответ старого запроса не должен
+      // подменить шапку нового артиста.
+      if (UI.data.artist.q !== q) return;
+
+      a.meta = meta;
       if (AppState.get().view === 'artist') UI.render({ keepScroll: true });
       await loadArtistPage(true);
     } catch (e) {
@@ -822,9 +853,13 @@
       }
       p.meta = found;
 
-      // Треки локального плейлиста читаются тем же playlist.tracks.
-      var res = await api.playlistTracks({ id: id, limit: 500, offset: 0 });
-      p.items = (res && res.items) || [];
+      // Треки локального плейлиста — своя команда, не playlist.tracks:
+      // id "p_<guid>" на mail.ru не существует, и запрос туда давал 404.
+      // Треки «пропадали» из плейлиста, хотя лежали в файле.
+      var items = await api.localPlaylistTracks(id);
+      if (UI.data.playlist.id !== id) return;
+
+      p.items = items || [];
       AppState.set({ tracks: p.items.slice() });
     } catch (e) {
       UI.toast(errorText(e), 'error');
@@ -915,8 +950,14 @@
     }
   }
 
+  // id треков, для которых сейчас летит запрос «в библиотеку/из библиотеки».
+  // Без этого двойной клик по сердечку отправлял два запроса и показывал два
+  // тоста: track.isSaved читался до await, второй клик видел старое значение.
+  var saveBusy = {};
+
   async function toggleSave(track) {
     if (!track || !track.fileId) return;
+    if (saveBusy[track.fileId]) return;
 
     if (demo) {
       track.isSaved = !track.isSaved;
@@ -928,6 +969,8 @@
       UI.render({ keepScroll: true });
       return;
     }
+
+    saveBusy[track.fileId] = true;
 
     try {
       if (track.isSaved) {
@@ -945,6 +988,8 @@
       loadLibrarySilently();
     } catch (e) {
       UI.toast(errorText(e), 'error');
+    } finally {
+      delete saveBusy[track.fileId];
     }
   }
 
@@ -1009,15 +1054,23 @@
   }
 
   async function enqueueAll(tracks) {
-    var list = (tracks || []).filter(function (x) { return x && !x.isRestricted && x.fileId; });
+    // Уже скачанное не считаем: C# такие треки молча пропускает, и тост
+    // «добавлено 40» при нуле добавленных выглядел как обман. Особенно
+    // заметно при повторном нажатии «Скачать всё» на том же плейлисте.
+    var list = (tracks || []).filter(function (x) {
+      return x && !x.isRestricted && !x.isCached && x.fileId;
+    });
+
     if (!list.length) {
       UI.toast(t('toast.nothingToDownload'), 'warn');
       return;
     }
+
     if (demo) {
       UI.toast(t('toast.downloadQueuedCount').replace('{n}', list.length), 'success');
       return;
     }
+
     try {
       await api.downloadEnqueue(list);
       UI.toast(t('toast.downloadQueuedCount').replace('{n}', list.length), 'success');
@@ -1032,6 +1085,15 @@
 
   function promptDialog(title, label, value, okLabel) {
     return new Promise(function (resolve) {
+      var done = false;
+
+      function finish(result) {
+        if (done) return;
+        done = true;
+        UI.closeModal();
+        resolve(result);
+      }
+
       var modal = UI.openModal({
         title: title,
         body: '<label class="field__name" for="dlg-input">' + UI.esc(label) + '</label>' +
@@ -1040,12 +1102,16 @@
         foot: '<button class="btn" data-modal-close>' + UI.esc(t('modal.cancel')) + '</button>' +
           '<button class="btn btn--primary" data-role="ok">' + UI.esc(okLabel) + '</button>'
       });
+
+      // Esc / фон / «назад» — это отмена. Промис обязан разрешиться, иначе
+      // замыкание с track/id висит до конца жизни страницы.
+      UI.setModalCancel(function () { finish(null); });
+
       var input = modal.querySelector('#dlg-input');
       var submit = function () {
         var v = (input.value || '').trim();
         if (!v) return;
-        UI.closeModal();
-        resolve(v);
+        finish(v);
       };
       modal.querySelector('[data-role="ok"]').addEventListener('click', submit);
       input.addEventListener('keydown', function (e) {
@@ -1077,7 +1143,7 @@
       var created = await api.localPlaylistCreate(name);
       var id = created && (created.id || created.Id);
       if (track && track.fileId && id) {
-        await api.localPlaylistAddTrack(id, track.fileId);
+        await api.localPlaylistAddTrack(id, track);
       }
       UI.toast(t('toast.playlistCreated'), 'success');
       loadPlaylists();
@@ -1192,7 +1258,7 @@
         return;
       }
       try {
-        await api.localPlaylistAddTrack(id, track.fileId);
+        await api.localPlaylistAddTrack(id, track);
         UI.toast(t('toast.addedToPlaylist'), 'success');
         UI.closeModal();
       } catch (err) {
@@ -1383,7 +1449,14 @@
     var items = UI.data.downloads.items;
     for (var i = 0; i < items.length; i++) {
       if (items[i].fileId === d.fileId) {
-        for (var k in d) if (Object.prototype.hasOwnProperty.call(d, k)) items[i][k] = d[k];
+        // Пустые/отсутствующие поля не затирают уже известные: событие
+        // download.done приходит без title, и раньше заголовок в списке
+        // превращался в 32-символьный fileId прямо на глазах.
+        for (var k in d) {
+          if (!Object.prototype.hasOwnProperty.call(d, k)) continue;
+          if (d[k] === undefined || d[k] === null || d[k] === '') continue;
+          items[i][k] = d[k];
+        }
         return;
       }
     }
@@ -1798,6 +1871,16 @@
       },
       'retry': function () {
         bootstrap();
+      },
+
+      // Кнопки на экране ошибки списка. Без этих обработчиков «Повторить»
+      // рисовалась, но клик молча терялся: действие есть в разметке, а в
+      // buildActions() его не было.
+      'retry-genre': function () {
+        loadGenrePage(true);
+      },
+      'retry-genres': function () {
+        loadGenres();
       }
     };
   }
@@ -1909,6 +1992,12 @@
       await setLanguage('ru');
 
       appInfo = await api.appInfo();
+
+      // Кладём в общее состояние: экран настроек берёт оттуда платформу и
+      // каталог скачивания по умолчанию. Без этого «Папка по умолчанию»
+      // показывалась словами, а не путём, и кнопки выбора папки были видны
+      // на Android, где их нет.
+      UI.data.appInfo = appInfo;
 
       var ver = document.getElementById('app-version');
       if (ver) ver.textContent = 'MMMM ' + (appInfo.version || '');

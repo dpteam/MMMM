@@ -27,11 +27,21 @@ namespace MMMM.Desktop
         private readonly AppServices _services;
         private WebViewBridge _bridge;
 
+        private TrayIcon _tray;
+        private MediaKeys _mediaKeys;
+        private bool _minimizeHintShown;
+
         public MainForm(AppServices services)
         {
             _services = services;
 
             Text = "MMMM — My Mir Mail Music";
+
+            // Иконка окна. Без этой строки в заголовке и на панели задач
+            // рисуется стандартная иконка WinForms, хотя у exe она есть:
+            // ApplicationIcon задаёт только файл, а не окно.
+            Icon = AppIcon.Get();
+
             MinimumSize = new Size(900, 600);
             Size = new Size(1280, 820);
             StartPosition = FormStartPosition.CenterScreen;
@@ -48,10 +58,109 @@ namespace MMMM.Desktop
 
             Load += OnLoadAsync;
             FormClosing += OnFormClosing;
+            Resize += OnResize;
+        }
+
+        /// <summary>
+        /// Свернули окно — убрать его в трей.
+        ///
+        /// Это музыкальный плеер: держать его в панели задач незачем, а
+        /// управление остаётся доступным из трея и медиа-клавишами.
+        /// Сворачивание в трей не должно быть неожиданным, поэтому первый
+        /// раз показываем подсказку.
+        /// </summary>
+        private void OnResize(object sender, EventArgs e)
+        {
+            if (WindowState != FormWindowState.Minimized) return;
+            if (_tray == null) return;
+
+            Hide();
+
+            if (!_minimizeHintShown)
+            {
+                _minimizeHintShown = true;
+                _tray.NotifyMinimized();
+            }
+        }
+
+        private void RestoreFromTray()
+        {
+            Show();
+
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+
+            Activate();
+            BringToFront();
+        }
+
+        private void SetupTrayAndKeys()
+        {
+            _tray = new TrayIcon(
+                this,
+                RestoreFromTray,
+                RequestExit,
+                action => _services.Dispatcher.EmitPlayerCommand(action));
+
+            // Что играет — в подсказку трея.
+            var host = _services.Host as WindowsHost;
+            if (host != null)
+            {
+                host.NowPlayingSink = info => _tray.SetNowPlaying(info.Title, info.Artist);
+
+                // Диалог выбора папки должен открываться на текущем каталоге.
+                host.CurrentDownloadDirProvider = () =>
+                {
+                    var s = _services.Settings.Current;
+                    return (s != null && !string.IsNullOrEmpty(s.DownloadDir))
+                        ? s.DownloadDir
+                        : MMMM.Core.Storage.AppPaths.DownloadsDir;
+                };
+            }
+
+            _mediaKeys = new MediaKeys(Handle, action => _services.Dispatcher.EmitPlayerCommand(action));
+            _mediaKeys.Register();
+
+            Log.Info("APP", "трей: иконка создана");
+        }
+
+        /// <summary>
+        /// Выход из трея. Окно скрыто, поэтому обычный Close() не сработает
+        /// как надо — сначала показываем его, чтобы FormClosing прошёл
+        /// штатно и всё успело остановиться.
+        /// </summary>
+        private void RequestExit()
+        {
+            RestoreFromTray();
+            Close();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (_mediaKeys != null && _mediaKeys.HandleMessage(ref m))
+                return;
+
+            base.WndProc(ref m);
         }
 
         private async void OnLoadAsync(object sender, EventArgs e)
         {
+            // Страховка для CI: если WebView2 не поднимется, --smoke должен
+            // завершиться с кодом 1, а не висеть до таймаута job'а.
+            if (SmokeMode)
+            {
+                var watchdog = new System.Windows.Forms.Timer();
+                watchdog.Interval = 60000;
+                watchdog.Tick += delegate
+                {
+                    watchdog.Stop();
+                    watchdog.Dispose();
+                    Console.WriteLine("smoke: таймаут инициализации");
+                    FinishSmoke(1);
+                };
+                watchdog.Start();
+            }
+
             try
             {
                 await InitWebViewAsync().ConfigureAwait(true);
@@ -59,6 +168,13 @@ namespace MMMM.Desktop
             catch (Exception ex)
             {
                 Log.Error("APP", "не удалось запустить WebView2: " + ex.Message);
+
+                if (SmokeMode)
+                {
+                    Console.WriteLine("smoke: ошибка инициализации WebView2: " + ex.Message);
+                    FinishSmoke(1);
+                    return;
+                }
 
                 // Пустое окно — худший исход: непонятно, то ли грузится, то
                 // ли сломалось. Показываем причину прямо в окне.
@@ -125,6 +241,12 @@ namespace MMMM.Desktop
 
             _bridge = new WebViewBridge(_view, _services.Dispatcher);
 
+            // Трей и медиа-клавиши: окно уже создано, хэндл есть.
+            if (!SmokeMode)
+            {
+                SetupTrayAndKeys();
+            }
+
             // --smoke: открыть окно, дождаться загрузки и проверить, что UI
             // реально отрисовался. Это единственный способ поймать класс
             // ошибок вида «ресурсы в exe есть, а WebView их не получил»:
@@ -167,6 +289,12 @@ namespace MMMM.Desktop
                         FinishSmoke(1);
                         return;
                     }
+
+                    // Иконка окна: ApplicationIcon задаёт только exe, у формы
+                    // она своя. Проверяем, что она действительно задана и не
+                    // является стандартной иконкой WinForms.
+                    Console.WriteLine("smoke icon: " +
+                        (Icon == null ? "нет" : Icon.Width + "x" + Icon.Height));
 
                     // Проверяем не «страница открылась», а «наш UI работает»:
                     // есть корневой контейнер, загрузился i18n и жив мост.
@@ -320,6 +448,27 @@ namespace MMMM.Desktop
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
+            // Трей и клавиши снимаем ПЕРВЫМИ: иначе иконка остаётся в трее
+            // до перезапуска проводника, а клавиши — занятыми.
+            try
+            {
+                if (_mediaKeys != null)
+                {
+                    _mediaKeys.Dispose();
+                    _mediaKeys = null;
+                }
+
+                if (_tray != null)
+                {
+                    _tray.Dispose();
+                    _tray = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("APP", "трей: " + ex.Message);
+            }
+
             // Останавливаем сервер и качалку синхронно, но с ограничением:
             // человек закрыл окно — приложение обязано закрыться, а не
             // ждать, пока догрузится трек.

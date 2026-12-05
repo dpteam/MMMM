@@ -46,6 +46,7 @@
     PLAYLISTS_DELETE: 'localPlaylists.delete',
     PLAYLISTS_ADD_TRACK: 'localPlaylists.addTrack',
     PLAYLISTS_REMOVE_TRACK: 'localPlaylists.removeTrack',
+    PLAYLISTS_TRACKS: 'localPlaylists.tracks',
 
     DOWNLOAD_ENQUEUE: 'download.enqueue',
     DOWNLOAD_CANCEL: 'download.cancel',
@@ -173,11 +174,20 @@
       return value(CMD.PLAYLISTS_RENAME, { id: id, name: name });
     },
     localPlaylistDelete: function (id) { return value(CMD.PLAYLISTS_DELETE, { id: id }); },
-    localPlaylistAddTrack: function (id, fileId) {
-      return value(CMD.PLAYLISTS_ADD_TRACK, { id: id, fileId: fileId });
+    // Передаём объект трека, а не только fileId: метаданные сохраняются в
+    // плейлисте снимком. Иначе трек, добавленный из жанра/поиска (его нет в
+    // библиотеке), при открытии плейлиста исчезал — показывалась пустота.
+    localPlaylistAddTrack: function (id, track) {
+      return value(CMD.PLAYLISTS_ADD_TRACK, { id: id, track: track });
     },
     localPlaylistRemoveTrack: function (id, fileId) {
       return value(CMD.PLAYLISTS_REMOVE_TRACK, { id: id, fileId: fileId });
+    },
+
+    // Треки локального плейлиста. Отдельная команда: id вида "p_<guid>"
+    // на mail.ru не существует, и playlist.tracks для него даёт 404.
+    localPlaylistTracks: function (id) {
+      return call(CMD.PLAYLISTS_TRACKS, { id: id });
     },
 
     /* --- загрузки и кэш --- */

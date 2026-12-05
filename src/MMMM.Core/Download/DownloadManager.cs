@@ -54,8 +54,16 @@ namespace MMMM.Core.Download
         private static readonly HttpClient Http = CreateHttpClient();
 
         private readonly MediaCache _cache;
-        private readonly string _downloadDir;
+        private readonly string _fallbackDir;
         private readonly Func<SettingsDto> _settings;
+
+        /// <summary>
+        /// Кого нельзя удалять при чистке кэша по лимиту — сохранённые треки.
+        ///
+        /// Ставится извне, потому что качалка не знает про библиотеку, и
+        /// тащить её сюда значило бы связать два независимых сервиса.
+        /// </summary>
+        public Func<IReadOnlyCollection<string>> KeepProvider { get; set; }
 
         private readonly ConcurrentDictionary<string, Entry> _entries =
             new ConcurrentDictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
@@ -83,14 +91,18 @@ namespace MMMM.Core.Download
 
             _cache = cache;
             _settings = settings;
-
-            _downloadDir = string.IsNullOrWhiteSpace(downloadDir)
+            // downloadDir здесь — только запасной вариант. Настоящий путь
+            // берётся из настроек в момент экспорта: иначе выбранная
+            // пользователем папка не применялась бы до перезапуска
+            // приложения. Именно так и было: настройка сохранялась, UI её
+            // показывал, а файлы продолжали падать в каталог по умолчанию.
+            _fallbackDir = string.IsNullOrWhiteSpace(downloadDir)
                 ? AppPaths.DownloadsDir
                 : downloadDir;
 
             try
             {
-                Directory.CreateDirectory(_downloadDir);
+                Directory.CreateDirectory(_fallbackDir);
             }
             catch (Exception)
             {
@@ -136,24 +148,41 @@ namespace MMMM.Core.Download
                 }
 
                 Entry existing;
-                if (_entries.TryGetValue(id, out existing))
+                bool skip = false;
+
+                // Проверка и вставка — под одной блокировкой.
+                //
+                // Раньше это был check-then-act: два параллельных enqueue
+                // (двойной клик по «Скачать всё») оба проходили проверку,
+                // второй перезаписывал запись первого, и в очередь попадали
+                // два одинаковых id. Два воркера лезли в один .part, второй
+                // получал IOException, а в худшем случае удалял файл, который
+                // первый только что докачал.
+                lock (_gate)
                 {
-                    // Уже качается или уже в очереди — дубль не нужен, иначе
-                    // два воркера полезут в один .part и испортят файл.
-                    string st;
-                    lock (existing) { st = existing.State.State; }
-                    if (st == "queued" || st == "running") continue;
+                    if (_entries.TryGetValue(id, out existing))
+                    {
+                        string st;
+                        lock (existing) { st = existing.State.State; }
+
+                        if (st == "queued" || st == "running") skip = true;
+                    }
+
+                    if (!skip)
+                    {
+                        Entry entry = new Entry();
+                        entry.Track = track;
+                        entry.State.FileId = id;
+                        entry.State.Title = track.DisplayName;
+                        entry.State.State = "queued";
+                        entry.State.TotalBytes = track.SizeBytes > 0 ? track.SizeBytes : 0;
+
+                        _entries[id] = entry;
+                        accepted.Add(track);
+                    }
                 }
 
-                Entry entry = new Entry();
-                entry.Track = track;
-                entry.State.FileId = id;
-                entry.State.Title = track.DisplayName;
-                entry.State.State = "queued";
-                entry.State.TotalBytes = track.SizeBytes > 0 ? track.SizeBytes : 0;
-
-                _entries[id] = entry;
-                accepted.Add(track);
+                if (skip) continue;
             }
 
             if (accepted.Count > 0)
@@ -543,10 +572,62 @@ namespace MMMM.Core.Download
 
             // Экспорт — после того как файл уже в кэше: провал копирования не
             // делает скачивание неуспешным, поэтому и в фоне.
-            SettingsDto settings = CurrentSettings();
-            if (settings != null && settings.OrganizeByArtist)
+            //
+            // Копируем ВСЕГДА, а не только при OrganizeByArtist: эта настройка
+            // отвечает за подпапки «Исполнитель/Альбом», а не за сам экспорт.
+            // Раньше при выключенной сортировке файл не попадал в папку
+            // скачивания вообще — оставался только в кэше.
+            _ = Task.Run(() => CopyToDownloadDir(track));
+
+            // Лимит кэша применяется сразу после каждой загрузки, а не
+            // «когда-нибудь»: иначе настройка «не больше N ГБ» ничего не
+            // делает, и кэш растёт, пока не кончится диск.
+            _ = Task.Run(() => EnforceCacheLimit());
+        }
+
+        /// <summary>
+        /// Удалить самое старое из кэша, если он больше лимита из настроек.
+        ///
+        /// Файлы библиотеки не трогаем: человек их сохранил осознанно, и
+        /// молча выкинуть их из кэша — значит показать «скачано» там, где
+        /// файла уже нет.
+        /// </summary>
+        private void EnforceCacheLimit()
+        {
+            try
             {
-                _ = Task.Run(() => CopyToDownloadDir(track));
+                SettingsDto settings = CurrentSettings();
+                long limit = settings == null ? 0 : settings.CacheLimitBytes;
+
+                // 0 = без ограничения (так и написано в настройках).
+                if (limit <= 0) return;
+
+                if (_cache.GetStats().TotalBytes <= limit) return;
+
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (KeepProvider != null)
+                {
+                    IReadOnlyCollection<string> saved = KeepProvider();
+                    if (saved != null)
+                    {
+                        foreach (string id in saved)
+                            if (!string.IsNullOrEmpty(id)) keep.Add(id);
+                    }
+                }
+
+                int removed = _cache.TrimToLimit(limit, keep);
+
+                if (removed > 0)
+                {
+                    Log.Info("CACHE", "лимит " + (limit / 1048576) + " МБ: удалено файлов " + removed
+                        + ", сохранено " + keep.Count);
+                }
+            }
+            catch (Exception ex)
+            {
+                // Уборка кэша не должна ломать скачивание.
+                Log.Warn("CACHE", "уборка по лимиту: " + ex.Message);
             }
         }
 
@@ -677,6 +758,72 @@ namespace MMMM.Core.Download
         //  Экспорт в каталог пользователя
         // ------------------------------------------------------------------
 
+        /// <summary>
+        /// Куда экспортировать скачанное. Читается из настроек КАЖДЫЙ раз:
+        /// пользователь может сменить папку на ходу, и это должно работать
+        /// без перезапуска.
+        ///
+        /// Проверки не паранойя:
+        ///   * путь из settings.json можно править руками, поэтому он
+        ///     нормализуется через GetFullPath;
+        ///   * если папку нельзя создать (нет прав, отключён диск), честно
+        ///     откатываемся на каталог по умолчанию и пишем в журнал —
+        ///     лучше положить файл не туда, чем не положить вообще;
+        ///   * внутрь кэша копировать нельзя: это тот же файл, и копия
+        ///     съест место дважды.
+        /// </summary>
+        private string ResolveDownloadDir(SettingsDto settings)
+        {
+            string wanted = settings == null ? "" : (settings.DownloadDir ?? "").Trim();
+
+            if (wanted.Length == 0)
+                return _fallbackDir;
+
+            string resolved;
+
+            try
+            {
+                resolved = Path.GetFullPath(wanted);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DL", "некорректный путь скачивания «" + wanted + "»: " + ex.Message);
+                return _fallbackDir;
+            }
+
+            // Кэш — служебный каталог, экспорт туда бессмысленен.
+            //
+            // Сравниваем по границе сегмента, а не по префиксу строки: иначе
+            // «...\MMMM\cache_backup» тоже считался бы кэшем, и выбранная
+            // пользователем папка молча игнорировалась бы.
+            string cacheRoot = Path.GetFullPath(AppPaths.CacheDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            string resolvedTrimmed = resolved
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            bool insideCache =
+                string.Equals(resolvedTrimmed, cacheRoot, StringComparison.OrdinalIgnoreCase) ||
+                resolvedTrimmed.StartsWith(cacheRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+            if (insideCache)
+            {
+                Log.Warn("DL", "путь скачивания внутри кэша, использую каталог по умолчанию");
+                return _fallbackDir;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(resolved);
+                return resolved;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DL", "каталог «" + resolved + "» недоступен: " + ex.Message);
+                return _fallbackDir;
+            }
+        }
+
         private void CopyToDownloadDir(Track track)
         {
             try
@@ -687,7 +834,7 @@ namespace MMMM.Core.Download
                 SettingsDto settings = CurrentSettings();
                 bool organize = settings != null && settings.OrganizeByArtist;
 
-                string dir = _downloadDir;
+                string dir = ResolveDownloadDir(settings);
                 if (organize && !string.IsNullOrWhiteSpace(track.Artist))
                 {
                     dir = Path.Combine(dir, FileNameSanitizer.Sanitize(track.Artist));

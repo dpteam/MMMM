@@ -37,8 +37,14 @@
       некрасива, но должна проходить: это не ошибка кода.
     -->
     <ApplicationIcon Condition="Exists('$(MSBuildThisFileDirectory)..\..\assets\icon\mmmm.ico')">..\..\assets\icon\mmmm.ico</ApplicationIcon>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+
+    <!--
+      ApplicationHighDpiMode / ApplicationUseCompatibleTextRendering здесь
+      НЕ задаются: они влияют только на сгенерированный
+      ApplicationConfiguration.Initialize(), а Program.cs выставляет режим
+      сам (SetHighDpiMode/EnableVisualStyles/SetCompatibleTextRenderingDefault).
+      Два источника правды хуже одного: правка свойства не давала эффекта.
+    -->
 
     <!--
       Иконки и жанры — данные. Копируются в output MSBuild-ом, а не скриптом

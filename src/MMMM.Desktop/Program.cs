@@ -121,7 +121,15 @@ namespace MMMM.Desktop
                 var form = new MainForm(services);
                 form.SmokeMode = smoke;
 
+                // Окно нужно платформенным диалогам (выбор папки): до этого
+                // момента UI-потока ещё нет, и Form.ActiveForm мог оказаться
+                // null — диалог уходил в фоновый поток.
+                host.AttachOwner(form);
+
                 Application.Run(form);
+
+                // Освобождаем хост: он держит HttpClient и пул сокетов.
+                try { host.Dispose(); } catch (Exception) { }
 
                 Log.Info("APP", "остановлен");
 
@@ -134,6 +142,11 @@ namespace MMMM.Desktop
         ///
         /// Показывает первое окно процесса с нашим exe. Без этого второй
         /// запуск выглядит как «программа не открылась».
+        ///
+        /// Важно: Process.MainWindowHandle возвращает НОЛЬ для скрытых окон.
+        /// А мы прячем окно в трей при сворачивании — то есть именно в самом
+        /// частом случае второй запуск молча ничего не делал. Поэтому ищем
+        /// окно перебором по PID, без проверки видимости.
         /// </summary>
         private static void ActivateExisting()
         {
@@ -145,7 +158,7 @@ namespace MMMM.Desktop
                 {
                     if (p.Id == current.Id) continue;
 
-                    IntPtr handle = p.MainWindowHandle;
+                    IntPtr handle = FindWindowForProcess(p.Id);
                     if (handle == IntPtr.Zero) continue;
 
                     ShowWindow(handle, SwRestore);
@@ -158,6 +171,45 @@ namespace MMMM.Desktop
                 Log.Warn("APP", "не удалось активировать окно: " + ex.Message);
             }
         }
+
+        /// <summary>
+        /// Найти главное окно процесса, включая скрытое.
+        ///
+        /// EnumWindows перебирает все окна верхнего уровня; отбираем те, что
+        /// принадлежат нужному процессу и являются окнами приложения
+        /// (не путать с фоновыми окнами WebView2 и скрытыми служебными).
+        /// </summary>
+        private static IntPtr FindWindowForProcess(int processId)
+        {
+            IntPtr found = IntPtr.Zero;
+
+            EnumWindows((hWnd, lParam) =>
+            {
+                GetWindowThreadProcessId(hWnd, out int pid);
+                if (pid != processId) return true;
+
+                // Только окна с заголовком: у служебных окон WebView2 и
+                // скрытых хелперов заголовок пуст.
+                int length = GetWindowTextLength(hWnd);
+                if (length == 0) return true;
+
+                found = hWnd;
+                return false;
+            }, IntPtr.Zero);
+
+            return found;
+        }
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int processId);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
 
         private const int SwRestore = 9;
 

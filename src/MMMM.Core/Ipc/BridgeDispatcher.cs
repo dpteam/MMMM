@@ -62,6 +62,21 @@ namespace MMMM.Core.Ipc
         }
 
         /// <summary>
+        /// Сообщить UI, что нажали кнопку системного плеера: шторка Android,
+        /// медиа-клавиша на клавиатуре, пункт меню в трее Windows.
+        ///
+        /// Один вход на все платформы: страница обрабатывает событие так же,
+        /// как нажатие своей кнопки, поэтому поведение не разъезжается.
+        /// </summary>
+        public void EmitPlayerCommand(string action)
+        {
+            if (string.IsNullOrEmpty(action)) return;
+
+            Emit(BridgeContract.Events.PlayerCommand,
+                new Dictionary<string, object> { { "action", action } });
+        }
+
+        /// <summary>
         /// Подписаться на события сервисов и превратить их в события UI.
         /// Вызывать один раз после конструктора.
         /// </summary>
@@ -71,15 +86,47 @@ namespace MMMM.Core.Ipc
 
             _downloads.Completed += track =>
             {
+                // Отмечаем в библиотеке, что файл теперь в кэше. Без этого
+                // фильтр «Скачанные» всегда пуст: он смотрит на сохранённый
+                // флаг Cached, а тот никто не выставлял — UI показывал
+                // «в кэше» из живого Contains, а фильтр — из файла.
+                MarkCached(track.FileId, true);
+
                 Emit(BridgeContract.Events.DownloadDone, new Dictionary<string, object>
                 {
                     { "fileId", track.FileId },
                     { "path", _cache.GetPath(track.FileId) },
-                    { "sizeBytes", _cache.GetSize(track.FileId) }
+                    { "sizeBytes", _cache.GetSize(track.FileId) },
+                    // Название передаём тоже: без него UI подставлял вместо
+                    // заголовка 32-символьный fileId.
+                    { "title", track.Title ?? "" },
+                    { "artist", track.Artist ?? "" }
                 });
             };
 
             _downloads.Failed += dto => Emit(BridgeContract.Events.DownloadFailed, dto);
+        }
+
+        /// <summary>
+        /// Отметить трек как скачанный в библиотеке. В фоне: запись в файл
+        /// не должна задерживать событие для UI.
+        /// </summary>
+        private void MarkCached(string fileId, bool cached)
+        {
+            if (string.IsNullOrEmpty(fileId)) return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _library.SetCachedAsync(fileId, cached, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("LIB", "флаг кэша для " + fileId + ": " + ex.Message);
+                }
+            });
         }
 
         /// <summary>
@@ -166,8 +213,19 @@ namespace MMMM.Core.Ipc
 
                 case BridgeContract.Commands.AppPickFolder:
                 {
-                    string folder = await _host.PickFolderAsync(ct).ConfigureAwait(false);
-                    return new Dictionary<string, object> { { "path", folder ?? "" } };
+                    // Ошибку записи (нет прав, отключён диск) показываем как
+                    // permission: UI переведёт её по коду, а не покажет
+                    // сырой текст исключения.
+                    try
+                    {
+                        string folder = await _host.PickFolderAsync(ct).ConfigureAwait(false);
+                        return new Dictionary<string, object> { { "path", folder ?? "" } };
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        throw new MusicApiException(
+                            BridgeContract.ErrorCodes.Permission, ex.Message, ex);
+                    }
                 }
 
                 case BridgeContract.Commands.AppRevealFolder:
@@ -344,6 +402,17 @@ namespace MMMM.Core.Ipc
                     if (filter.Length == 0) filter = "all";
                     if (sort.Length == 0) sort = "added";
 
+                    // Перед фильтром «Скачанные» сверяем флаг с диском: файл
+                    // мог исчезнуть мимо приложения (очистка кэша, вытеснение
+                    // по лимиту, удаление руками). Иначе вкладка показывала бы
+                    // треки, которых уже нет.
+                    if (string.Equals(filter, "downloaded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await _library
+                            .RefreshCachedFlagsAsync(id => _cache.Contains(id, 0), ct)
+                            .ConfigureAwait(false);
+                    }
+
                     List<Track> tracks = await _library.ListTracksAsync(filter, sort, ct).ConfigureAwait(false);
                     List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
                     await EnrichAsync(dto, ct).ConfigureAwait(false);
@@ -403,8 +472,19 @@ namespace MMMM.Core.Ipc
                 case BridgeContract.Commands.LocalPlaylistAddTrack:
                 {
                     string playlistId = RequireStringAny(req, "playlistId", "id");
-                    string fileId = RequireFileId(req);
-                    await _library.AddToPlaylistAsync(playlistId, fileId, ct).ConfigureAwait(false);
+
+                    // Принимаем и объект трека, и голый fileId.
+                    //
+                    // Раньше читался только fileId, а метаданные при открытии
+                    // плейлиста брались из библиотеки. Трек, добавленный в
+                    // плейлист из жанра/поиска (он не в библиотеке), исчезал:
+                    // плейлист выглядел пустым.
+                    Track track = ReadTrack(req);
+
+                    if (!IsFileId(track.FileId))
+                        throw new MusicApiException(BridgeContract.ErrorCodes.BadRequest, "некорректный fileId");
+
+                    await _library.AddToPlaylistAsync(playlistId, track, ct).ConfigureAwait(false);
                     return null;
                 }
 
@@ -414,6 +494,15 @@ namespace MMMM.Core.Ipc
                     string fileId = RequireFileId(req);
                     await _library.RemoveFromPlaylistAsync(playlistId, fileId, ct).ConfigureAwait(false);
                     return null;
+                }
+
+                case BridgeContract.Commands.LocalPlaylistTracks:
+                {
+                    string playlistId = RequireStringAny(req, "playlistId", "id");
+                    List<Track> tracks = await _library.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false);
+                    List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
+                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+                    return dto;
                 }
 
                 // ----------------------------------------------------------
@@ -965,7 +1054,6 @@ namespace MMMM.Core.Ipc
                 CacheLimitBytes = ReadLong(src, "cacheLimitBytes", 0),
                 DownloadDir = ReadString(src, "downloadDir"),
                 OrganizeByArtist = ReadBool(src, "organizeByArtist", true),
-                PreferHq = ReadBool(src, "preferHq", true),
                 MaxParallelDownloads = ReadInt(src, "maxParallelDownloads", 3),
                 Theme = ReadString(src, "theme"),
                 Language = ReadString(src, "language"),

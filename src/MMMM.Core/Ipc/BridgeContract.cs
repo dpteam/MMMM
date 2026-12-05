@@ -83,6 +83,17 @@ namespace MMMM.Core.Ipc
             public const string LocalPlaylistAddTrack = "localPlaylists.addTrack";
             public const string LocalPlaylistRemoveTrack = "localPlaylists.removeTrack";
 
+            /// <summary>
+            /// Треки ЛОКАЛЬНОГО плейлиста. { playlistId }.
+            ///
+            /// Отдельная команда, а не playlist.tracks: у локального
+            /// плейлиста id вида "p_&lt;guid&gt;", такого плейлиста на mail.ru
+            /// нет, и запрос туда возвращал 404. Раньше UI звал
+            /// playlist.tracks и получал пустой список — выглядело как
+            /// потеря данных: трек в плейлист добавлен, а не показывается.
+            /// </summary>
+            public const string LocalPlaylistTracks = "localPlaylists.tracks";
+
             // --- скачивание и кэш -------------------------------------------
             /// <summary>Поставить в очередь. Пачкой: { fileIds: string[] }.</summary>
             public const string DownloadEnqueue = "download.enqueue";
@@ -318,8 +329,6 @@ namespace MMMM.Core.Ipc
         public string DownloadDir = "";
         /// <summary>Складывать скачанное в подпапки «Исполнитель/Альбом».</summary>
         public bool OrganizeByArtist;
-        /// <summary>Только HQ, если доступно.</summary>
-        public bool PreferHq;
         /// <summary>Параллельных загрузок.</summary>
         public int MaxParallelDownloads;
         /// <summary>Тема: "dark" | "light" | "auto".</summary>
