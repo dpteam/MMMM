@@ -573,7 +573,7 @@ namespace MMMM.Core.Server
         {
             try
             {
-                response.Headers["Access-Control-Allow-Origin"] = "*";
+                response.Headers["Access-Control-Allow-Origin"] = "https://mmmm.local";
                 response.Headers["Access-Control-Allow-Methods"] = "GET, OPTIONS";
                 response.Headers["Access-Control-Allow-Headers"] = "Range";
                 // Без Expose-Headers JS не увидит общую длину и не построит
@@ -666,7 +666,7 @@ namespace MMMM.Core.Server
 
         private static HttpClient CreateHttpClient()
         {
-            var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true });
+            var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true, UseCookies = false });
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("MMMM/0.1");
             return client;

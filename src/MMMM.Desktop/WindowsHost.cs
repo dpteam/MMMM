@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -19,28 +19,11 @@ namespace MMMM.Desktop
     /// схемы. Проверка двойная (в ядре и тут): открытие URL — это то место,
     /// где ошибка в проверке превращается в запуск произвольной программы.
     /// </summary>
-    public sealed class WindowsHost : IPlatformHost, IDisposable
+    public sealed class WindowsHost : IPlatformHost
     {
-        private readonly HttpClient _probe =
-            new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-
-        private bool _disposed;
-
         public string Platform
         {
             get { return "windows"; }
-        }
-
-        /// <summary>
-        /// Освободить HttpClient. Живёт весь сеанс приложения, поэтому
-        /// вызывается один раз при выходе — но CA1001 требует, чтобы тип,
-        /// владеющий IDisposable-полем, сам был IDisposable.
-        /// </summary>
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            _probe.Dispose();
         }
 
         public Task OpenUrlAsync(string url, CancellationToken ct)
@@ -160,8 +143,8 @@ namespace MMMM.Desktop
             {
                 Directory.CreateDirectory(path);
 
-                string probe = Path.Combine(path, ".mmmm-write-test");
-                using (var fs = File.Create(probe, 1, FileOptions.DeleteOnClose))
+                string probe = Path.Combine(path, ".mmmm-" + Guid.NewGuid().ToString("N"));
+                using (var fs = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
                 {
                     fs.WriteByte(0);
                 }
@@ -187,7 +170,7 @@ namespace MMMM.Desktop
             catch (Exception ex)
             {
                 Log.Warn("HOST", "не удалось создать каталог " + path + ": " + ex.Message);
-                return Task.CompletedTask;
+                throw;
             }
 
             using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -244,26 +227,13 @@ namespace MMMM.Desktop
         }
 
         /// <summary>
-        /// Проверка сети дешёвым запросом к самому mail.ru.
-        ///
-        /// Почему не NetworkInterface.GetIsNetworkAvailable: он отвечает
-        /// «да» и при подключённом Wi-Fi без интернета, и при пленённом
-        /// портале. А нам важно знать, дойдём ли мы до конкретного хоста.
+        /// Индикатор сети. Запуск и открытие библиотеки не должны ждать ответа сайта.
         /// </summary>
         public bool IsOnline()
         {
             try
             {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
-                {
-                    using (var req = new HttpRequestMessage(HttpMethod.Get, "https://my.mail.ru/music"))
-                    {
-                        using (HttpResponseMessage resp = _probe.SendAsync(req, cts.Token).GetAwaiter().GetResult())
-                        {
-                            return resp.IsSuccessStatusCode || (int)resp.StatusCode < 500;
-                        }
-                    }
-                }
+                return NetworkInterface.GetIsNetworkAvailable();
             }
             catch
             {

@@ -21,7 +21,7 @@ namespace MMMM.Droid
     /// это дешевле и точнее, чем пробный HTTP-запрос (который ещё и жрёт
     /// батарею и трафик).
     /// </summary>
-    public sealed class AndroidHost : IPlatformHost
+    public sealed class AndroidHost : IPlatformHost, IExportProvider
     {
         private const string Tag = "MMMM";
 
@@ -55,30 +55,18 @@ namespace MMMM.Droid
             return Task.CompletedTask;
         }
 
-        /// <summary>
-        /// На Android «выбрать любой каталог» требует SAF с постоянным
-        /// разрешением и отдельным диалогом — это отдельная задача.
-        ///
-        /// Но молчать нельзя: раньше метод возвращал пустую строку, UI на неё
-        /// никак не реагировал, и кнопка выглядела сломанной. Теперь бросаем
-        /// понятную ошибку — UI покажет её текстом по коду.
-        /// </summary>
-        public Task<string> PickFolderAsync(CancellationToken ct)
-        {
-            throw new MusicApiException(
-                BridgeContract.ErrorCodes.Unavailable,
-                "На Android скачанное хранится во внутренней памяти приложения; выбор папки появится позже");
-        }
+        public string DefaultFolder => Build.VERSION.SdkInt >= BuildVersionCodes.Q ? MusicExport.MusicFolder : "";
+
+        public Task<string> PickFolderAsync(CancellationToken ct) => ((MainActivity)_activity).PickFolderAsync(ct);
+
+        public Task<string> ExportAsync(string folder, string[] directories, string name, Stream source, CancellationToken ct)
+            => MusicExport.WriteAsync(_activity.ApplicationContext.ContentResolver, folder, directories, name, source, ct);
 
         public Task RevealFolderAsync(string path, CancellationToken ct)
         {
-            // Показать можно только внутренний каталог приложения, а его
-            // системный файловый менеджер не открывает (нужен FileProvider).
-            // Честнее сказать об этом, чем открыть корень памяти, где
-            // скачанного нет.
             throw new MusicApiException(
                 BridgeContract.ErrorCodes.Unavailable,
-                "Скачанное лежит во внутренней памяти приложения и не открывается файловым менеджером");
+                "Откройте выбранную папку в приложении «Файлы»");
         }
 
         /// <summary>
@@ -102,16 +90,16 @@ namespace MMMM.Droid
                         var window = _activity.Window;
                         if (window == null) return;
 
-                        if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+                        if (OperatingSystem.IsAndroidVersionAtLeast(30))
                         {
                             // API 30+: современный контроллер. Аргумент true =
                             // «тёмные иконки на светлом фоне».
                             var controller = window.InsetsController;
                             if (controller != null)
                             {
-                                controller.SetSystemBarsAppearance(
-                                    light ? (int)WindowInsetsControllerAppearance.LightStatusBars : 0,
-                                    (int)WindowInsetsControllerAppearance.LightStatusBars);
+                                const int mask = (int)(WindowInsetsControllerAppearance.LightStatusBars |
+                                    WindowInsetsControllerAppearance.LightNavigationBars);
+                                controller.SetSystemBarsAppearance(light ? mask : 0, mask);
                             }
                         }
                         else
@@ -140,10 +128,11 @@ namespace MMMM.Droid
 
                         // Цвет фона под полосами — тот же, что у страницы, иначе
                         // на стыке видна полоска чужого оттенка.
+                        if (OperatingSystem.IsAndroidVersionAtLeast(35)) return;
                         window.SetStatusBarColor(global::Android.Graphics.Color.ParseColor(
                             light ? "#F6F7FB" : "#0E1116"));
                         window.SetNavigationBarColor(global::Android.Graphics.Color.ParseColor(
-                            light ? "#F6F7FB" : "#0E1116"));
+                            light && Build.VERSION.SdkInt >= BuildVersionCodes.O ? "#F6F7FB" : "#0E1116"));
                     }
                     catch (Exception ex)
                     {

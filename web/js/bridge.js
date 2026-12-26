@@ -127,10 +127,11 @@
         return;
       }
 
+      var timeout = cmd === 'app.pickFolder' ? 125000 : TIMEOUT_MS;
       var timer = setTimeout(function () {
         pending.delete(id);
-        reject({ code: 'timeout', message: 'No response for ' + TIMEOUT_MS + ' ms' });
-      }, TIMEOUT_MS);
+        reject({ code: 'timeout', message: 'No response for ' + timeout + ' ms' });
+      }, timeout);
 
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
 

@@ -44,8 +44,6 @@ namespace MMMM.Core.Storage
 
             try
             {
-                if (path == null || !File.Exists(path)) return fallback();
-
                 string text = AtomicFile.ReadAllTextOrNull(path);
                 if (string.IsNullOrEmpty(text)) return fallback();
 
@@ -71,19 +69,8 @@ namespace MMMM.Core.Storage
             }
             catch (Exception ex)
             {
-                // Ошибка ввода-вывода — это НЕ «данных нет».
-                //
-                // Раньше здесь возвращались дефолты, и вызывающий считал, что
-                // файл пуст. Дальше первое же сохранение писало поверх:
-                // библиотека из 200 треков заменялась одним. Поэтому I/O
-                // пробрасываем наверх — пусть вызывающий решает (LibraryStore
-                // помечает «не загрузилось» и не пишет вовсе).
                 Log.Error("STORE", "не удалось прочитать " + path + ": " + Describe(ex));
-
-                if (ex is System.IO.IOException || ex is UnauthorizedAccessException)
-                    throw;
-
-                return fallback();
+                throw;
             }
         }
 
@@ -101,12 +88,13 @@ namespace MMMM.Core.Storage
             string target = path + ".corrupt-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             try
             {
-                File.Move(path, target, true);
+                File.Move(path, target);
                 Log.Warn("STORE", "битый JSON " + path + " (" + reason + "), сохранён как " + target);
             }
             catch (Exception ex)
             {
                 Log.Warn("STORE", "битый JSON " + path + " (" + reason + "), переименовать не удалось: " + Describe(ex));
+                throw;
             }
         }
 

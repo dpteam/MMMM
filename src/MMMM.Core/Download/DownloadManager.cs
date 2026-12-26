@@ -56,6 +56,8 @@ namespace MMMM.Core.Download
         private readonly MediaCache _cache;
         private readonly string _fallbackDir;
         private readonly Func<SettingsDto> _settings;
+        private readonly IExportProvider _provider;
+        private bool _stopped;
 
         /// <summary>
         /// Кого нельзя удалять при чистке кэша по лимиту — сохранённые треки.
@@ -68,7 +70,7 @@ namespace MMMM.Core.Download
         private readonly ConcurrentDictionary<string, Entry> _entries =
             new ConcurrentDictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
 
-        private readonly Channel<string> _queue = Channel.CreateUnbounded<string>(
+        private readonly Channel<Entry> _queue = Channel.CreateUnbounded<Entry>(
             new UnboundedChannelOptions
             {
                 SingleReader = false,
@@ -85,12 +87,14 @@ namespace MMMM.Core.Download
 
         private int _workers;
 
-        public DownloadManager(MediaCache cache, string downloadDir, Func<SettingsDto> settings)
+        public DownloadManager(MediaCache cache, string downloadDir, Func<SettingsDto> settings,
+            IExportProvider provider = null)
         {
             if (cache == null) throw new ArgumentNullException("cache");
 
             _cache = cache;
             _settings = settings;
+            _provider = provider;
             // downloadDir здесь — только запасной вариант. Настоящий путь
             // берётся из настроек в момент экспорта: иначе выбранная
             // пользователем папка не применялась бы до перезапуска
@@ -112,22 +116,30 @@ namespace MMMM.Core.Download
         }
 
         public event Action<DownloadStateDto> ProgressChanged;
-        public event Action<Track> Completed;
+        public event Action<Track, string> Completed;
         public event Action<DownloadStateDto> Failed;
 
         // ------------------------------------------------------------------
         //  Постановка в очередь
         // ------------------------------------------------------------------
 
-        public Task EnqueueAsync(IEnumerable<Track> tracks, CancellationToken ct)
+        public Track PreviousTrack(string fileId) => _entries.TryGetValue(fileId, out Entry entry) ? entry.Track : null;
+
+        public void Stop()
         {
-            if (tracks == null) return Task.CompletedTask;
+            lock (_gate) { _stopped = true; }
+            foreach (string fileId in _entries.Keys) Cancel(fileId);
+        }
+
+        public Task<int> EnqueueAsync(IEnumerable<Track> tracks, CancellationToken ct)
+        {
+            if (tracks == null) return Task.FromResult(0);
 
             ct.ThrowIfCancellationRequested();
 
             int desired = DesiredParallelism();
-            List<Track> accepted = new List<Track>();
-            List<Track> alreadyCached = new List<Track>();
+            var accepted = new List<Entry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (Track track in tracks)
             {
@@ -141,11 +153,7 @@ namespace MMMM.Core.Download
 
                 string id = track.FileId.ToLowerInvariant();
 
-                if (_cache.Contains(id, track.SizeBytes))
-                {
-                    alreadyCached.Add(track);
-                    continue;
-                }
+                if (!seen.Add(id)) continue;
 
                 Entry existing;
                 bool skip = false;
@@ -160,12 +168,13 @@ namespace MMMM.Core.Download
                 // первый только что докачал.
                 lock (_gate)
                 {
+                    if (_stopped) throw new OperationCanceledException();
                     if (_entries.TryGetValue(id, out existing))
                     {
                         string st;
                         lock (existing) { st = existing.State.State; }
 
-                        if (st == "queued" || st == "running") skip = true;
+                        if (st == "queued" || st == "running" || st == "cancelling") skip = true;
                     }
 
                     if (!skip)
@@ -178,11 +187,9 @@ namespace MMMM.Core.Download
                         entry.State.TotalBytes = track.SizeBytes > 0 ? track.SizeBytes : 0;
 
                         _entries[id] = entry;
-                        accepted.Add(track);
+                        accepted.Add(entry);
                     }
                 }
-
-                if (skip) continue;
             }
 
             if (accepted.Count > 0)
@@ -191,7 +198,8 @@ namespace MMMM.Core.Download
                 {
                     for (int i = 0; i < accepted.Count; i++)
                     {
-                        _queue.Writer.TryWrite(accepted[i].FileId.ToLowerInvariant());
+                        // В очереди сама попытка: отменённая запись не может запустить повторную.
+                        _queue.Writer.TryWrite(accepted[i]);
                     }
 
                     while (_workers < desired)
@@ -207,44 +215,7 @@ namespace MMMM.Core.Download
                 }
             }
 
-            // События — после отпускания всех блокировок: подписчик может
-            // дёрнуть Snapshot() обратно в менеджер, и это не должно встать в deadlock.
-            for (int i = 0; i < alreadyCached.Count; i++)
-            {
-                Track track = alreadyCached[i];
-                string id = track.FileId.ToLowerInvariant();
-
-                Entry entry;
-                bool existed = _entries.TryGetValue(id, out entry);
-                if (!existed)
-                {
-                    entry = new Entry();
-                    entry.Track = track;
-                    entry.State.FileId = id;
-                    entry.State.Title = track.DisplayName;
-                    _entries[id] = entry;
-                }
-                else
-                {
-                    // Дубль в одном запросе или повторная постановка уже готового
-                    // трека: второй раз событие Completed только путает UI.
-                    lock (entry) { if (entry.State.State == "done") continue; }
-                }
-
-                long size = track.SizeBytes;
-                if (size <= 0) size = _cache.GetSize(id);
-
-                lock (entry)
-                {
-                    entry.State.State = "done";
-                    entry.State.ReceivedBytes = size;
-                    entry.State.TotalBytes = size;
-                }
-
-                RaiseCompleted(track);
-            }
-
-            return Task.CompletedTask;
+            return Task.FromResult(accepted.Count);
         }
 
         public void Cancel(string fileId)
@@ -254,13 +225,16 @@ namespace MMMM.Core.Download
             Entry entry;
             if (!_entries.TryGetValue(fileId, out entry)) return;
 
-            string state;
-            lock (entry) { state = entry.State.State; }
-            if (state != "queued" && state != "running") return;
+            bool queued;
+            lock (entry)
+            {
+                queued = entry.State.State == "queued";
+                if (!queued && entry.State.State != "running") return;
+                if (queued) entry.State.State = "cancelling";
+            }
 
-            // Сообщаем сразу, не дожидаясь, пока воркер заметит отмену: иначе
-            // кнопка «отменить» визуально ничего не делает полсекунды.
-            ReportFailure(entry, BridgeContract.ErrorCodes.Cancelled, "Скачивание отменено пользователем");
+            // Для активной попытки событие отправляет воркер после закрытия файла.
+            if (queued) ReportFailure(entry, BridgeContract.ErrorCodes.Cancelled, "Скачивание отменено");
 
             try
             {
@@ -295,41 +269,23 @@ namespace MMMM.Core.Download
         {
             while (true)
             {
-                string fileId;
-
-                if (!_queue.Reader.TryRead(out fileId))
-                {
-                    // Решение «умирать» принимаем только под _gate: постановщик
-                    // тоже держит _gate, когда пишет в очередь и считает воркеров.
-                    // Так между «очередь пуста» и «воркеров нет» не остаётся щели.
-                    bool exit;
-                    lock (_gate)
-                    {
-                        if (!_queue.Reader.TryRead(out fileId))
-                        {
-                            _workers--;
-                            exit = true;
-                        }
-                        else
-                        {
-                            exit = false;
-                        }
-                    }
-
-                    if (exit) return;
-                }
-
                 Entry entry;
-                if (!_entries.TryGetValue(fileId, out entry)) continue;
-
-                string state;
-                lock (entry) { state = entry.State.State; }
-
-                // Пока задача лежала в очереди, её могли отменить.
-                if (state != "queued") continue;
-
+                int desired = DesiredParallelism();
+                lock (_gate)
+                {
+                    if (_stopped || _workers > desired || !_queue.Reader.TryRead(out entry))
+                    {
+                        _workers--;
+                        return;
+                    }
+                }
                 try
                 {
+                    lock (entry)
+                    {
+                        if (entry.State.State != "queued") continue;
+                        entry.State.State = "running";
+                    }
                     await DownloadOneAsync(entry).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -338,6 +294,7 @@ namespace MMMM.Core.Download
                     // всё же упал — задача воркера не должна умереть молча.
                     ReportFailure(entry, Classify(ex), ex.Message);
                 }
+                finally { entry.Cts.Dispose(); }
             }
         }
 
@@ -347,15 +304,14 @@ namespace MMMM.Core.Download
             string fileId = entry.State.FileId;
             CancellationToken ct = entry.Cts.Token;
 
-            lock (entry) { entry.State.State = "running"; }
-
             try
             {
+                ct.ThrowIfCancellationRequested();
                 // Повторная проверка: тот же трек мог скачаться другим путём
                 // (локальный сервер, ручной импорт), пока задача ждала в очереди.
                 if (_cache.Contains(fileId, track.SizeBytes))
                 {
-                    CompleteSucceeded(entry);
+                    await ExportAndCompleteAsync(entry, ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -384,7 +340,7 @@ namespace MMMM.Core.Download
                                 return;
                             }
 
-                            _cache.Delete(fileId);
+                            File.Delete(_cache.GetPartialPath(fileId));
                             continue;
                         }
 
@@ -422,13 +378,20 @@ namespace MMMM.Core.Download
 
                         if (total <= 0) total = track.SizeBytes;
 
-                        if (!append || start != have)
+                        if (response.StatusCode == HttpStatusCode.PartialContent &&
+                            (range?.From == null || start != have))
+                        {
+                            ReportFailure(entry, BridgeContract.ErrorCodes.Network, "Неверный диапазон ответа");
+                            return;
+                        }
+
+                        if (!append)
                         {
                             // Начинаем с нуля: остаток прошлой попытки нельзя
                             // приписывать к новому потоку байт — получится файл
                             // правильного размера, но с мусором внутри.
                             start = 0;
-                            _cache.Delete(fileId);
+                            File.Delete(_cache.GetPartialPath(fileId));
                         }
 
                         await ReadBodyAsync(entry, response, fileId, start, total, ct).ConfigureAwait(false);
@@ -436,7 +399,7 @@ namespace MMMM.Core.Download
 
                     long got = _cache.GetPartialSize(fileId);
 
-                    if (total > 0 && got != total)
+                    if (got <= 0 || (total > 0 && got != total))
                     {
                         // Недокачанный файл оставляем: при следующем запросе
                         // продолжим с места обрыва, а не с нуля.
@@ -454,11 +417,11 @@ namespace MMMM.Core.Download
                     }
                     catch (IOException ex)
                     {
-                        ReportFailure(entry, BridgeContract.ErrorCodes.Network, ex.Message);
+                        ReportFailure(entry, Classify(ex), ex.Message);
                         return;
                     }
 
-                    CompleteSucceeded(entry);
+                    await ExportAndCompleteAsync(entry, ct).ConfigureAwait(false);
                     return;
                 }
             }
@@ -533,27 +496,30 @@ namespace MMMM.Core.Download
         //  События
         // ------------------------------------------------------------------
 
-        private void CompleteSucceeded(Entry entry)
+        private async Task ExportAndCompleteAsync(Entry entry, CancellationToken ct)
         {
             Track track = entry.Track;
-            long size;
-
-            lock (entry)
+            string target;
+            long size = _cache.GetSize(entry.State.FileId);
+            try
             {
-                if (entry.State.State == "done") return;
-                entry.State.State = "done";
-                entry.State.ErrorCode = "";
-                entry.State.ErrorMessage = "";
-                size = entry.State.ReceivedBytes;
+                target = await CopyToDownloadDirAsync(track, ct).ConfigureAwait(false);
             }
-
-            if (size <= 0) size = _cache.GetSize(entry.State.FileId);
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                string code = Classify(ex);
+                ReportFailure(entry, code == BridgeContract.ErrorCodes.Network ? BridgeContract.ErrorCodes.Export : code, ex.Message);
+                return;
+            }
 
             DownloadStateDto snapshot;
             lock (entry)
             {
+                entry.State.State = "done";
+                entry.State.IsCached = true;
                 entry.State.ReceivedBytes = size;
-                entry.State.TotalBytes = Math.Max(entry.State.TotalBytes, size);
+                entry.State.TotalBytes = size;
                 entry.State.BytesPerSecond = 0;
                 snapshot = Copy(entry.State);
             }
@@ -567,22 +533,10 @@ namespace MMMM.Core.Download
                 Log.Warn("DL", "Подписчик прогресса упал: " + ex.Message);
             }
 
-            RaiseCompleted(track);
+            RaiseCompleted(track, target);
             Log.Info("DL", "Готово: " + track.DisplayName + " (" + size + " Б)");
 
-            // Экспорт — после того как файл уже в кэше: провал копирования не
-            // делает скачивание неуспешным, поэтому и в фоне.
-            //
-            // Копируем ВСЕГДА, а не только при OrganizeByArtist: эта настройка
-            // отвечает за подпапки «Исполнитель/Альбом», а не за сам экспорт.
-            // Раньше при выключенной сортировке файл не попадал в папку
-            // скачивания вообще — оставался только в кэше.
-            _ = Task.Run(() => CopyToDownloadDir(track));
-
-            // Лимит кэша применяется сразу после каждой загрузки, а не
-            // «когда-нибудь»: иначе настройка «не больше N ГБ» ничего не
-            // делает, и кэш растёт, пока не кончится диск.
-            _ = Task.Run(() => EnforceCacheLimit());
+            EnforceCacheLimit();
         }
 
         /// <summary>
@@ -605,15 +559,16 @@ namespace MMMM.Core.Download
                 if (_cache.GetStats().TotalBytes <= limit) return;
 
                 var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in Snapshot())
+                    if (item.State == "running" || item.State == "queued") keep.Add(item.FileId);
 
                 if (KeepProvider != null)
                 {
                     IReadOnlyCollection<string> saved = KeepProvider();
-                    if (saved != null)
-                    {
-                        foreach (string id in saved)
-                            if (!string.IsNullOrEmpty(id)) keep.Add(id);
-                    }
+                    // Если библиотеку не удалось прочитать, не рискуем офлайн-копиями.
+                    if (saved == null) return;
+                    foreach (string id in saved)
+                        if (!string.IsNullOrEmpty(id)) keep.Add(id);
                 }
 
                 int removed = _cache.TrimToLimit(limit, keep);
@@ -658,11 +613,11 @@ namespace MMMM.Core.Download
             Log.Warn("DL", "Ошибка " + code + " (" + snapshot.FileId + "): " + message);
         }
 
-        private void RaiseCompleted(Track track)
+        private void RaiseCompleted(Track track, string target)
         {
             try
             {
-                if (Completed != null) Completed(track);
+                Completed?.Invoke(track, target);
             }
             catch (Exception ex)
             {
@@ -766,9 +721,7 @@ namespace MMMM.Core.Download
         /// Проверки не паранойя:
         ///   * путь из settings.json можно править руками, поэтому он
         ///     нормализуется через GetFullPath;
-        ///   * если папку нельзя создать (нет прав, отключён диск), честно
-        ///     откатываемся на каталог по умолчанию и пишем в журнал —
-        ///     лучше положить файл не туда, чем не положить вообще;
+        ///   * если папка недоступна, сохраняем кэш для повтора экспорта;
         ///   * внутрь кэша копировать нельзя: это тот же файл, и копия
         ///     съест место дважды.
         /// </summary>
@@ -779,24 +732,15 @@ namespace MMMM.Core.Download
             if (wanted.Length == 0)
                 return _fallbackDir;
 
-            string resolved;
-
-            try
-            {
-                resolved = Path.GetFullPath(wanted);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("DL", "некорректный путь скачивания «" + wanted + "»: " + ex.Message);
-                return _fallbackDir;
-            }
+            if (!Path.IsPathFullyQualified(wanted)) throw new IOException("Нужен полный путь к папке");
+            string resolved = Path.GetFullPath(wanted);
 
             // Кэш — служебный каталог, экспорт туда бессмысленен.
             //
             // Сравниваем по границе сегмента, а не по префиксу строки: иначе
             // «...\MMMM\cache_backup» тоже считался бы кэшем, и выбранная
             // пользователем папка молча игнорировалась бы.
-            string cacheRoot = Path.GetFullPath(AppPaths.CacheDir)
+            string cacheRoot = Path.GetFullPath(_cache.RootDir)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
             string resolvedTrimmed = resolved
@@ -808,61 +752,46 @@ namespace MMMM.Core.Download
 
             if (insideCache)
             {
-                Log.Warn("DL", "путь скачивания внутри кэша, использую каталог по умолчанию");
-                return _fallbackDir;
+                throw new IOException("Выберите папку вне кэша");
             }
 
-            try
-            {
-                Directory.CreateDirectory(resolved);
-                return resolved;
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("DL", "каталог «" + resolved + "» недоступен: " + ex.Message);
-                return _fallbackDir;
-            }
+            return resolved;
         }
 
-        private void CopyToDownloadDir(Track track)
+        private async Task<string> CopyToDownloadDirAsync(Track track, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
+            var settings = CurrentSettings();
+            var parts = new List<string>();
+            if (settings?.OrganizeByArtist == true && !string.IsNullOrWhiteSpace(track.Artist))
+            {
+                parts.Add(FileNameSanitizer.Sanitize(track.Artist));
+                if (!string.IsNullOrWhiteSpace(track.Album)) parts.Add(FileNameSanitizer.Sanitize(track.Album));
+            }
+
+            string name = FileNameSanitizer.ForTrack(track.Artist, track.Title, track.FileId);
+            using var input = new FileStream(_cache.GetPath(track.FileId), FileMode.Open,
+                FileAccess.Read, FileShare.Read | FileShare.Delete, BufferSize, true);
+            string folder = settings?.DownloadDir ?? "";
+            if (_provider != null && (folder.Length > 0 || _provider.DefaultFolder.Length > 0))
+                return await _provider.ExportAsync(folder, parts.ToArray(), name, input, ct).ConfigureAwait(false);
+
+            string dir = ResolveDownloadDir(settings);
+            foreach (string part in parts) dir = Path.Combine(dir, part);
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, name);
+            string temp = Path.Combine(dir, "." + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                string source = _cache.GetPath(track.FileId);
-                if (!File.Exists(source)) return;
-
-                SettingsDto settings = CurrentSettings();
-                bool organize = settings != null && settings.OrganizeByArtist;
-
-                string dir = ResolveDownloadDir(settings);
-                if (organize && !string.IsNullOrWhiteSpace(track.Artist))
-                {
-                    dir = Path.Combine(dir, FileNameSanitizer.Sanitize(track.Artist));
-
-                    if (!string.IsNullOrWhiteSpace(track.Album))
-                    {
-                        dir = Path.Combine(dir, FileNameSanitizer.Sanitize(track.Album));
-                    }
-                }
-
-                Directory.CreateDirectory(dir);
-
-                // ForTrack добавляет [fileId] в имя: без него два разных
-                // «Intro» одного исполнителя затирают друг друга.
-                string name = FileNameSanitizer.ForTrack(track.Artist, track.Title, track.FileId);
-                string target = Path.Combine(dir, name);
-
-                // Копируем, а не перемещаем: кэш — источник для плеера и
-                // офлайна, вырезать файл оттуда значит сломать воспроизведение.
-                File.Copy(source, target, true);
-
-                Log.Info("DL", "Экспорт: " + target);
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, true))
+                    await input.CopyToAsync(output, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                File.Move(temp, target, true);
+                return target;
             }
-            catch (Exception ex)
+            finally
             {
-                // Скачивание уже успешно — это главное. Провал копирования
-                // (нет прав, диск полон, файл занят) не должен выглядеть ошибкой загрузки.
-                Log.Warn("DL", "Не удалось скопировать в каталог загрузок: " + ex.Message);
+                if (File.Exists(temp)) File.Delete(temp);
             }
         }
 
@@ -901,7 +830,7 @@ namespace MMMM.Core.Download
 
         private static HttpClient CreateHttpClient()
         {
-            HttpClient client = new HttpClient();
+            HttpClient client = new HttpClient(new HttpClientHandler { UseCookies = false });
 
             // Таймаут на весь запрос, включая чтение тела. 10 минут — это
             // 30 МБ на скорости 50 КБ/с: даже EDGE успевает, а мёртвый сокет
@@ -946,7 +875,7 @@ namespace MMMM.Core.Download
                 // 0x70 ERROR_DISK_FULL, 0x27 ERROR_HANDLE_DISK_FULL —
                 // единственный случай, когда пользователю нужно освободить
                 // место, а не «проверить сеть».
-                if (win32 == 0x70 || win32 == 0x27) return BridgeContract.ErrorCodes.DiskFull;
+                if (win32 == 0x70 || win32 == 0x27 || win32 == 28) return BridgeContract.ErrorCodes.DiskFull;
 
                 return BridgeContract.ErrorCodes.Network;
             }
@@ -984,6 +913,7 @@ namespace MMMM.Core.Download
             copy.BytesPerSecond = state.BytesPerSecond;
             copy.ErrorCode = state.ErrorCode;
             copy.ErrorMessage = state.ErrorMessage;
+            copy.IsCached = state.IsCached;
             return copy;
         }
 

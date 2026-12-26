@@ -27,7 +27,11 @@ namespace MMMM.Droid
     /// поводов «на телефоне не собирается». Обычной Activity хватает.
     /// </summary>
     [Activity(
+#if MMMM_PREVIEW
+        Label = "MMMM Preview",
+#else
         Label = "@string/app_name",
+#endif
         MainLauncher = true,
         Exported = true,
         LaunchMode = LaunchMode.SingleTask,
@@ -118,10 +122,7 @@ namespace MMMM.Droid
                 return;
             }
 
-            // Сервер медиа — НЕ фатальный: если платформа не дала открыть
-            // сокет, музыка всё равно играет напрямую с mail.ru, а
-            // скачивание работает мимо сервера. Показывать чёрный экран
-            // из-за одной подсистемы — худший вариант для alpha.
+            // Если запуск не удался, плеер повторит попытку при первом воспроизведении.
             try
             {
                 _services.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -132,6 +133,11 @@ namespace MMMM.Droid
             }
 
             BuildWebView();
+            if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            {
+                _back = new BackCallback(this);
+                OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, _back);
+            }
         }
 
         private void BuildWebView()
@@ -201,7 +207,7 @@ namespace MMMM.Droid
 
                 try
                 {
-                    if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+                    if (OperatingSystem.IsAndroidVersionAtLeast(30))
                     {
                         // API 30+: типизированные вставки. Именно они дают
                         // правильные значения при вырезе в экране и при
@@ -305,7 +311,7 @@ namespace MMMM.Droid
             string text = value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 
             _web.EvaluateJavascript(
-                "document.documentElement.style.setProperty('" + name + "','" + text + "px');", null);
+                "if (document.documentElement) document.documentElement.style.setProperty('" + name + "','" + text + "px');", null);
         }
 
         /// <summary>
@@ -334,9 +340,7 @@ namespace MMMM.Droid
         /// <summary>
         /// Разрешение на уведомления (API 33+).
         ///
-        /// Без него foreground-уведомление не показывается, а сервис без
-        /// видимого уведомления система убивает — то есть музыка в фоне
-        /// перестаёт работать. Спрашиваем один раз при старте.
+        /// После отказа не повторяем системный запрос при каждом старте.
         /// </summary>
         private void RequestNotificationPermission()
         {
@@ -348,9 +352,12 @@ namespace MMMM.Droid
                     == global::Android.Content.PM.Permission.Granted)
                     return;
 
+                var prefs = GetPreferences(FileCreationMode.Private);
+                if (prefs.GetBoolean("notificationsAsked", false)) return;
                 RequestPermissions(
                     new[] { global::Android.Manifest.Permission.PostNotifications },
                     NotificationRequestCode);
+                prefs.Edit().PutBoolean("notificationsAsked", true).Apply();
             }
             catch (Exception ex)
             {
@@ -359,6 +366,58 @@ namespace MMMM.Droid
         }
 
         private const int NotificationRequestCode = 42;
+        private const int FolderRequestCode = 43;
+        private TaskCompletionSource<string> _folderRequest;
+
+        internal async Task<string> PickFolderAsync(CancellationToken ct)
+        {
+            var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            RunOnUiThread(() =>
+            {
+                if (IsFinishing || IsDestroyed || ct.IsCancellationRequested || _folderRequest != null)
+                {
+                    pending.TrySetResult("");
+                    return;
+                }
+                _folderRequest = pending;
+                try
+                {
+                    using var intent = new Intent(Intent.ActionOpenDocumentTree);
+                    intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission |
+                        ActivityFlags.GrantPersistableUriPermission | ActivityFlags.GrantPrefixUriPermission);
+                    StartActivityForResult(intent, FolderRequestCode);
+                }
+                catch (Exception ex)
+                {
+                    _folderRequest = null;
+                    pending.TrySetException(new MusicApiException(Core.Ipc.BridgeContract.ErrorCodes.Unavailable,
+                        "Нет системного диалога папок", ex));
+                }
+            });
+            return await pending.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
+        {
+            base.OnActivityResult(requestCode, resultCode, data);
+            if (requestCode != FolderRequestCode || _folderRequest == null) return;
+            var pending = _folderRequest;
+            _folderRequest = null;
+            var uri = data?.Data;
+            if (resultCode != Result.Ok || uri == null)
+            {
+                pending.TrySetResult("");
+                return;
+            }
+            try
+            {
+                const ActivityFlags grants = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
+                if ((data.Flags & grants) != grants) throw new UnauthorizedAccessException();
+                ContentResolver.TakePersistableUriPermission(uri, grants);
+                pending.TrySetResult(uri.ToString());
+            }
+            catch (Exception ex) { pending.TrySetException(new UnauthorizedAccessException("Нет доступа к папке", ex)); }
+        }
 
         /// <summary>
         /// Отправить событие в JS. Вызывается из любого потока.
@@ -407,7 +466,18 @@ namespace MMMM.Droid
             SetContentView(text);
         }
 
-        public override void OnBackPressed()
+        // При targetSdk 36 Android 16 больше не вызывает старый OnBackPressed.
+        private BackCallback _back;
+        private sealed class BackCallback : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
+        {
+            private readonly MainActivity _owner;
+            public BackCallback(MainActivity owner) { _owner = owner; }
+            public void OnBackInvoked() => _owner.NavigateBack();
+        }
+
+        public override void OnBackPressed() => NavigateBack();
+
+        private void NavigateBack()
         {
             // Сначала «назад» внутри UI (из экрана жанра в список жанров),
             // и только потом выход из приложения. Иначе одно нажатие
@@ -421,7 +491,7 @@ namespace MMMM.Droid
                 return;
             }
 
-            base.OnBackPressed();
+            Finish();
         }
 
         private sealed class BackResult : Java.Lang.Object, IValueCallback
@@ -437,13 +507,15 @@ namespace MMMM.Droid
             {
                 string result = value?.ToString() ?? "0";
 
-                if (result.Contains("0"))
+                if (result != "\"1\"")
                     _activity.RunOnUiThread(() => _activity.Finish());
             }
         }
 
         protected override void OnDestroy()
         {
+            if (OperatingSystem.IsAndroidVersionAtLeast(33) && _back != null)
+                OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(_back);
             PlaybackService.Command -= OnPlayerCommand;
 
             if (_logSink != null)
@@ -452,6 +524,8 @@ namespace MMMM.Droid
                 _logSink = null;
             }
 
+            _folderRequest?.TrySetCanceled();
+            _folderRequest = null;
             // Сервис держит процесс живым, а звука больше нет — WebView
             // уничтожается ниже. Останавливаем явно, не полагаясь только на
             // OnTaskRemoved: Activity может умереть и без закрытия задачи.
@@ -463,14 +537,7 @@ namespace MMMM.Droid
             {
                 Log.Warn(Tag, "остановка сервиса: " + ex.Message);
             }
-            try
-            {
-                _services?.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
-            }
-            catch (Exception ex)
-            {
-                Log.Warn(Tag, "stop: " + ex.Message);
-            }
+            if (_services != null) _ = _services.StopAsync(CancellationToken.None);
 
             if (_web != null)
             {

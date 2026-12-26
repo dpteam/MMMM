@@ -53,12 +53,6 @@ Section "build"
 if ($SkipBuild) {
     Write-Host "  [skip] build (-SkipBuild)"
 } else {
-    # Ищем exe, а не хардкодим путь: TFM у Desktop — net10.0-windows10.0.17763.0,
-    # и после смены TFM проверка молча падала («exe produced»), хотя сборка цела.
-    $exe = Get-ChildItem (Join-Path $root 'bin\MMMM.Desktop') -Recurse -Filter 'MMMM.exe' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\Debug\\' -and $_.FullName -notmatch '\\win-x64\\' } |
-        Select-Object -First 1 -ExpandProperty FullName
-
     Push-Location $root
     $output = & dotnet build MMMM.slnx -c Debug -v quiet --nologo 2>&1
     $code = $LASTEXITCODE
@@ -77,6 +71,8 @@ if ($SkipBuild) {
         }
     }
 
+    # На чистой машине искать результат можно только после сборки.
+    $exe = Join-Path $root 'bin\MMMM.Desktop\Debug\net*-windows*\MMMM.exe'
     if (Test-Path $exe) {
         Ok "exe produced"
     } else {
@@ -291,6 +287,13 @@ if (-not (Test-Path $indexPath)) {
             Fail "desktop serves every referenced asset" ("not in WebAssets.Map: " + ($missingMap -join ', '))
         }
     }
+}
+
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    Section 'player'
+    $tests = & node (Join-Path $root 'tools\test-player.js') 2>&1
+    if ($LASTEXITCODE) { Fail 'player tests' ($tests | Out-String) }
+    else { Ok 'player tests' }
 }
 
 # ---------------------------------------------------------------- summary

@@ -53,8 +53,8 @@ if not "%RC%"=="0" (
 
 echo.
 echo  Done.
-echo    APK: %ROOT%src\MMMM.Android\bin\Release\net10.0-android\xyz.dartpower.mmmm-Signed.apk
-echo    Install: adb install -r "%ROOT%src\MMMM.Android\bin\Release\net10.0-android\xyz.dartpower.mmmm-Signed.apk"
+echo    APK: %ROOT%bin\MMMM.Android\Release\net10.0-android\xyz.dartpower.mmmm-Signed.apk
+echo    Install: adb install -r "%ROOT%bin\MMMM.Android\Release\net10.0-android\xyz.dartpower.mmmm-Signed.apk"
 echo.
 endlocal
 exit /b 0

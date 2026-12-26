@@ -363,6 +363,18 @@
     params = params || {};
     opts = opts || {};
     closeDrawer();
+    clearTimeout(searchTimer);
+    var main = document.getElementById('view');
+    var current = navStack[navStack.length - 1];
+    if (!opts.back && current) {
+      current.scroll = main ? main.scrollTop : 0;
+      if (current.view === 'genre' || current.view === 'playlist' || current.view === 'artist') {
+        var page = UI.data[current.view];
+        current.page = page.loading ? null : page;
+        if (current.view === 'genre') current.tab = page.tab;
+      }
+    }
+    ++genreSeq;
 
     // opts.back=true — вызов из handleBack: запись уже снята со стека,
     // второй раз пушить её нельзя, иначе «назад» начнёт ходить по кругу.
@@ -380,6 +392,7 @@
         // или другой артист — это уже переход, его пушим.
         if (!top || top.view !== view || !sameParams(top.params, params)) {
           navStack.push({ view: view, params: params });
+          if (navStack.length > 32) navStack.splice(2, 1);
         }
       }
     }
@@ -398,12 +411,20 @@
     };
     UI.setNav(navMap[rootView] || rootView);
 
-    var main = document.getElementById('view');
     if (main) main.scrollTop = 0;
+    var entry = navStack[navStack.length - 1];
+    if (opts.back && entry.page) {
+      UI.data[view] = entry.page;
+      if (view === 'genre') AppState.set({ genre: { keyword: entry.page.keyword, title: entry.page.title } });
+      AppState.set({ tracks: !entry.page.tab || entry.page.tab === 'tracks' ? entry.page.items.slice() : [] });
+      UI.render();
+      if (main) main.scrollTop = entry.scroll || 0;
+      return;
+    }
 
     switch (view) {
       case 'genre':
-        openGenre(params.keyword, params.title);
+        openGenre(params.keyword, params.title, opts.back && entry.tab);
         break;
       case 'playlist':
         openPlaylist(params.id);
@@ -439,6 +460,7 @@
       default:
         UI.render();
     }
+    if (opts.back && main) main.scrollTop = entry.scroll || 0;
   }
 
   /* -------------------------------------------------------------------
@@ -475,12 +497,12 @@
     }
   }
 
-  async function openGenre(keyword, title) {
-    var g = UI.data.genre;
+  async function openGenre(keyword, title, tab) {
+    var g = UI.data.genre = {};
     g.keyword = keyword || '';
     g.title = title || keyword || '';
     g.info = null;
-    g.tab = 'tracks';
+    g.tab = tab || 'tracks';
     g.items = [];
     g.offset = 0;
     g.hasMore = false;
@@ -511,15 +533,15 @@
     var infoKeyword = g.keyword;
 
     api.genreInfo(infoKeyword).then(function (info) {
-      if (UI.data.genre.keyword !== infoKeyword) return;
+      if (UI.data.genre !== g) return;
       UI.data.genre.info = info || null;
       if (AppState.get().view === 'genre') UI.render({ keepScroll: true });
     }).catch(function () {});
 
-    await loadGenrePage(true);
+    await loadGenrePage(true, !tab);
   }
 
-  async function loadGenrePage(reset) {
+  async function loadGenrePage(reset, autoSelect) {
     var g = UI.data.genre;
     if (g.loading && !reset) return;
 
@@ -539,6 +561,9 @@
       g.offset = 0;
       g.items = [];
       g.hasMore = false;
+      g.loadError = null;
+      g.total = -1;
+      g.fromPlaylists = false;
     }
 
     g.loading = true;
@@ -572,14 +597,25 @@
       if (UI.data.genre.keyword !== keyword || UI.data.genre.tab !== tab) return;
 
       var items = (res && res.items) || [];
+      // Автовыбор только при входе. Явный выбор пустой вкладки сохраняется.
+      if (autoSelect && tab === 'tracks' && !items.length) {
+        var alternatives = await api.genrePlaylists({ keyword: keyword, limit: GENRE_LIMIT, offset: 0 });
+        if (seq !== genreSeq) return;
+        if (alternatives && alternatives.items && alternatives.items.length) {
+          g.tab = tab = 'playlists';
+          res = alternatives;
+          items = res.items;
+        }
+      }
       g.items = reset ? items : g.items.concat(items);
       g.total = res && typeof res.total === 'number' ? res.total : -1;
+      g.fromPlaylists = !!(res && res.fromPlaylists);
 
       // total у жанров обрезан на 10000 — верим не ему, а фактическому
       // количеству и nextOffset/hasMore от бэкенда.
-      if (res && typeof res.nextOffset === 'number' && res.nextOffset >= 0) {
+      if (res && typeof res.nextOffset === 'number') {
         g.offset = res.nextOffset;
-        g.hasMore = items.length > 0 && (res.hasMore !== false);
+        g.hasMore = g.offset > offset && items.length > 0 && res.hasMore !== false;
       } else {
         g.offset = offset + items.length;
         g.hasMore = items.length >= GENRE_LIMIT;
@@ -593,12 +629,6 @@
       // даже когда данные уже пришли.
       g.loadError = null;
 
-      // Пустые треки при непустых плейлистах — обычное дело у «мёртвых»
-      // тегов (lofi, relax, hiphop…). Показывать «Здесь пусто» и советовать
-      // другой жанр нечестно: контент в жанре есть, просто в другой вкладке.
-      if (reset && tab === 'tracks' && items.length === 0 && !demo) {
-        probeGenrePlaylists(keyword, seq);
-      }
     } catch (e) {
       if (seq !== genreSeq) return;
       if (UI.data.genre.keyword !== keyword || UI.data.genre.tab !== tab) return;
@@ -607,7 +637,7 @@
       // секунды, а человек, у которого нет сети, видел «Здесь пусто.
       // Попробуйте другой жанр» — и шёл искать причину не там.
       g.loadError = errorText(e);
-      g.hasMore = false;
+      g.hasMore = !reset;
     } finally {
       if (seq !== genreSeq) return;
       g.loading = false;
@@ -615,34 +645,10 @@
     }
   }
 
-  /// Один тихий запрос: есть ли в жанре плейлисты. Если есть, а треков нет,
-  /// переключаемся на вкладку «Плейлисты» — иначе экран врёт «пусто».
-  async function probeGenrePlaylists(keyword, seq) {
-    try {
-      var res = await api.genrePlaylists({ keyword: keyword, limit: 1, offset: 0 });
-
-      // Пока проверяли, человек мог уйти с экрана или сменить вкладку.
-      if (seq !== genreSeq) return;
-      if (UI.data.genre.keyword !== keyword) return;
-      if (UI.data.genre.tab !== 'tracks') return;
-      if (!res || !res.items || !res.items.length) return;
-
-      UI.data.genre.tab = 'playlists';
-      UI.data.genre.items = [];
-      UI.data.genre.offset = 0;
-      UI.data.genre.hasMore = false;
-      UI.data.genre.loadError = null;
-
-      loadGenrePage(true);
-    } catch (e) {
-      // Проверка необязательная: не вышло — остаёмся на «треках».
-    }
-  }
-
   async function openPlaylist(id) {
-    var p = UI.data.playlist;
+    var p = UI.data.playlist = {};
     p.id = id;
-    p.meta = null;
+    p.meta = UI.data.genre.items.find(function (card) { return String(card.id) === String(id) && card.trackCount != null; }) || null;
     p.items = [];
     p.offset = 0;
     p.hasMore = false;
@@ -663,29 +669,18 @@
       return;
     }
 
-    try {
-      var meta = await api.playlistGet(id);
-
-      // Проверка после await: пока грузилось, могли открыть другой альбом.
-      // Без неё ответ по старому id клал в p.meta обложку и название чужого
-      // плейлиста — шапка от одного, список от другого.
-      if (UI.data.playlist.id !== id) return;
-
+    // Отказ загрузки обложки и описания не должен блокировать список треков.
+    if (!p.meta) api.playlistGet(id).then(function (meta) {
+      if (UI.data.playlist !== p) return;
       p.meta = meta;
       if (AppState.get().view === 'playlist') UI.render({ keepScroll: true });
-      await loadPlaylistPage(true);
-    } catch (e) {
-      UI.toast(errorText(e), 'error');
-      // Экран обязан сказать «не загрузилось», а не «здесь пусто»: иначе
-      // человек без сети видит пустой плейлист и думает, что треки пропали.
-      p.loadError = errorText(e);
-      p.loading = false;
-      UI.render();
-    }
+    }).catch(function () {});
+    await loadPlaylistPage(true);
   }
 
   async function loadPlaylistPage(reset) {
     var p = UI.data.playlist;
+    if (!reset && (p.loading || !p.hasMore)) return;
     if (reset) {
       p.items = [];
       p.offset = 0;
@@ -698,33 +693,69 @@
     var offset = p.offset;
 
     try {
-      var res = await api.playlistTracks({ id: id, limit: GENRE_LIMIT, offset: offset });
-      if (UI.data.playlist.id !== id) return;
+      var res = await api.playlistTracks({ id: id, limit: 100, offset: offset });
+      if (UI.data.playlist !== p || AppState.get().view !== 'playlist') return;
 
       var items = (res && res.items) || [];
       p.items = reset ? items : p.items.concat(items);
-      if (res && typeof res.nextOffset === 'number' && res.nextOffset >= 0) {
+      if (res && typeof res.nextOffset === 'number') {
         p.offset = res.nextOffset;
-        p.hasMore = items.length > 0 && res.hasMore !== false;
+        p.hasMore = p.offset > offset && items.length > 0 && res.hasMore !== false;
       } else {
         p.offset = offset + items.length;
-        p.hasMore = items.length >= GENRE_LIMIT;
+        p.hasMore = items.length >= 100;
       }
       if (!items.length) p.hasMore = false;
+      if (p.meta && p.meta.isAlbum) {
+        items.forEach(function (track) {
+          if (!track.album) track.album = p.meta.name || '';
+          if (!track.artist) track.artist = p.meta.ownerName || '';
+        });
+      }
       AppState.set({ tracks: p.items.slice() });
       p.loadError = null;
     } catch (e) {
-      UI.toast(errorText(e), 'error');
+      if (UI.data.playlist !== p || AppState.get().view !== 'playlist') return;
+      if (!reset) UI.toast(errorText(e), 'error');
       p.loadError = errorText(e);
-      p.hasMore = false;
+      p.hasMore = !reset;
     } finally {
       p.loading = false;
-      if (AppState.get().view === 'playlist') UI.render({ keepScroll: !reset });
+      if (UI.data.playlist === p && AppState.get().view === 'playlist') UI.render({ keepScroll: !reset });
     }
   }
 
+  // При действии «всё» не обрезаем длинную подборку до первой страницы.
+  // Отмена переходом на другой экран не должна менять очередь плеера.
+  async function allPlaylistTracks(download) {
+    var page = UI.data.playlist;
+    if (page.loading || page.collecting) return;
+    if (!download && global.Equalizer) global.Equalizer.resume();
+    page.collecting = true;
+    try {
+      while (page.hasMore) {
+        var before = page.offset;
+        await loadPlaylistPage(false);
+        if (UI.data.playlist !== page || AppState.get().view !== 'playlist') return;
+        if (page.loadError || (page.hasMore && page.offset <= before)) return;
+      }
+      if (download) await enqueueAll(page.items);
+      else playAll(page.items);
+    } finally {
+      page.collecting = false;
+      if (UI.data.playlist === page && AppState.get().view === 'playlist') UI.render({ keepScroll: true });
+    }
+  }
+
+  function playAll(items) {
+    if (!items || !items.length) { UI.toast(t('player.queueEmpty'), 'info'); return; }
+    var first = items.findIndex(function (track) { return track && track.fileId && !track.isRestricted; });
+    if (first < 0) { UI.toast(t('track.restricted'), 'warn'); return; }
+    Player.setQueue(items, first);
+  }
+
   async function openArtist(q) {
-    var a = UI.data.artist;
+    var a = UI.data.artist = {};
     a.q = q || '';
     a.meta = null;
     a.items = [];
@@ -751,21 +782,19 @@
 
       // Та же защита, что у плейлиста: ответ старого запроса не должен
       // подменить шапку нового артиста.
-      if (UI.data.artist.q !== q) return;
+      if (UI.data.artist !== a || AppState.get().view !== 'artist') return;
 
       a.meta = meta;
       if (AppState.get().view === 'artist') UI.render({ keepScroll: true });
       await loadArtistPage(true);
     } catch (e) {
-      UI.toast(errorText(e), 'error');
-      a.loadError = errorText(e);
-      a.loading = false;
-      UI.render();
+      if (UI.data.artist === a && AppState.get().view === 'artist') await loadArtistPage(true);
     }
   }
 
   async function loadArtistPage(reset) {
     var a = UI.data.artist;
+    if (!reset && (a.loading || !a.hasMore)) return;
     if (reset) {
       a.items = [];
       a.offset = 0;
@@ -779,13 +808,13 @@
 
     try {
       var res = await api.artistTracks({ q: q, limit: GENRE_LIMIT, offset: offset });
-      if (UI.data.artist.q !== q) return;
+      if (UI.data.artist !== a || AppState.get().view !== 'artist') return;
 
       var items = (res && res.items) || [];
       a.items = reset ? items : a.items.concat(items);
-      if (res && typeof res.nextOffset === 'number' && res.nextOffset >= 0) {
+      if (res && typeof res.nextOffset === 'number') {
         a.offset = res.nextOffset;
-        a.hasMore = items.length > 0 && res.hasMore !== false;
+        a.hasMore = a.offset > offset && items.length > 0 && res.hasMore !== false;
       } else {
         a.offset = offset + items.length;
         a.hasMore = items.length >= GENRE_LIMIT;
@@ -794,12 +823,13 @@
       AppState.set({ tracks: a.items.slice() });
       a.loadError = null;
     } catch (e) {
-      UI.toast(errorText(e), 'error');
+      if (UI.data.artist !== a || AppState.get().view !== 'artist') return;
+      if (!reset) UI.toast(errorText(e), 'error');
       a.loadError = errorText(e);
-      a.hasMore = false;
+      a.hasMore = !reset;
     } finally {
       a.loading = false;
-      if (AppState.get().view === 'artist') UI.render({ keepScroll: !reset });
+      if (UI.data.artist === a && AppState.get().view === 'artist') UI.render({ keepScroll: !reset });
     }
   }
 
@@ -818,6 +848,8 @@
     s.remote = [];
     s.truncated = false;
     s.redirectedToArtist = '';
+    s.loadError = null;
+    s.localError = null;
     s.busy = !!query;
     s.remoteBusy = !!query;
     UI.render();
@@ -849,8 +881,9 @@
       s.local = Array.isArray(res) ? res : (res && res.local) || [];
       s.busy = false;
       if (AppState.get().view === 'search') UI.render({ keepScroll: true });
-    }).catch(function () {
+    }).catch(function (e) {
       if (seq !== searchSeq) return;
+      s.localError = errorText(e);
       s.busy = false;
       if (AppState.get().view === 'search') UI.render({ keepScroll: true });
     });
@@ -867,15 +900,18 @@
     }).catch(function (e) {
       if (seq !== searchSeq) return;
       s.remoteBusy = false;
+      s.loadError = errorText(e);
       if (AppState.get().view === 'search') UI.render({ keepScroll: true });
-      if (e && e.code !== 'unavailable') UI.toast(errorText(e), 'error');
     });
   }
 
-  async function loadLibrary() {
+  var librarySeq = 0;
+  async function loadLibrary(silent) {
     var l = UI.data.library;
+    var seq = ++librarySeq;
+    l.loadError = null;
     l.loading = true;
-    UI.render();
+    if (!silent) UI.render();
 
     if (demo) {
       var all = demoTracks('library', 12);
@@ -891,12 +927,15 @@
 
     try {
       var res = await api.libraryList({ filter: l.filter, sort: l.sort });
+      if (seq !== librarySeq) return;
       l.items = Array.isArray(res) ? res : (res && res.items) || [];
       AppState.set({ library: l.items.slice() });
     } catch (e) {
+      if (seq !== librarySeq) return;
       l.items = [];
-      UI.toast(errorText(e), 'error');
+      l.loadError = errorText(e);
     } finally {
+      if (seq !== librarySeq) return;
       l.loading = false;
       if (AppState.get().view === 'library') UI.render({ keepScroll: true });
     }
@@ -904,8 +943,9 @@
 
   async function loadPlaylists() {
     var p = UI.data.playlists;
+    p.loadError = null;
     p.loading = true;
-    UI.render();
+    if (AppState.get().view === 'playlists') UI.render();
 
     if (demo) {
       if (!p.items.length) p.items = demoPlaylists();
@@ -921,7 +961,7 @@
       AppState.set({ playlists: p.items.slice() });
     } catch (e) {
       p.items = [];
-      UI.toast(errorText(e), 'error');
+      p.loadError = errorText(e);
     } finally {
       p.loading = false;
       if (AppState.get().view === 'playlists') UI.render({ keepScroll: true });
@@ -929,7 +969,7 @@
   }
 
   async function openLocalPlaylist(id) {
-    var p = UI.data.localPlaylist;
+    var p = UI.data.localPlaylist = {};
     p.id = id;
     p.meta = null;
     p.items = [];
@@ -954,14 +994,10 @@
     }
 
     try {
-      // Список плейлистов уже загружен — берём метаданные оттуда,
-      // отдельной команды «получить локальный плейлист» в контракте нет.
-      if (!UI.data.playlists.items.length) {
-        try {
-          var all = await api.localPlaylistsList();
-          UI.data.playlists.items = Array.isArray(all) ? all : (all && all.items) || [];
-        } catch (e) { /* ниже отработает пустое состояние */ }
-      }
+      // Список мог измениться после переименования и добавления из меню трека.
+      var all = await api.localPlaylistsList();
+      if (UI.data.localPlaylist !== p) return;
+      UI.data.playlists.items = Array.isArray(all) ? all : (all && all.items) || [];
 
       var found = null;
       var list = UI.data.playlists.items;
@@ -974,12 +1010,12 @@
       // id "p_<guid>" на mail.ru не существует, и запрос туда давал 404.
       // Треки «пропадали» из плейлиста, хотя лежали в файле.
       var items = await api.localPlaylistTracks(id);
-      if (UI.data.playlist.id !== id) return;
+      if (UI.data.localPlaylist !== p || AppState.get().view !== 'localPlaylist') return;
 
       p.items = items || [];
       AppState.set({ tracks: p.items.slice() });
     } catch (e) {
-      UI.toast(errorText(e), 'error');
+      p.loadError = errorText(e);
     } finally {
       p.loading = false;
       if (AppState.get().view === 'localPlaylist') UI.render({ keepScroll: true });
@@ -1049,12 +1085,15 @@
     var list = UI.getList(token);
     if (!list.length) return;
 
-    // Очередь считаем той же, если совпали границы: сравнивать все треки
-    // дорого, а разные подборки почти никогда не совпадают по краям.
+    // Общие интро и финал не делают две версии альбома одной очередью.
+    if (!list[index] || !list[index].fileId || list[index].isRestricted) {
+      UI.toast(t('track.restricted'), 'warn');
+      return;
+    }
     var current = Player.getQueue();
-    var same = current.length === list.length && current.length > 0 &&
-      current[0] && list[0] && current[0].fileId === list[0].fileId &&
-      current[current.length - 1].fileId === list[list.length - 1].fileId;
+    var same = current.length === list.length && list.every(function (track, i) {
+      return current[i] && track && current[i].fileId === track.fileId && current[i].isRestricted === track.isRestricted;
+    });
 
     if (same) {
       if (Player.getIndex() === index) {
@@ -1114,10 +1153,16 @@
      остальные копии того же трека на экране нужно поправить руками.
      Один трек может лежать сразу в нескольких списках (жанр, поиск,
      библиотека) — это разные объекты с одинаковым fileId. */
-  function eachTrackCopy(fileId, fn) {
+  function visibleTrackLists() {
     var lists = [UI.data.genre.items, UI.data.playlist.items, UI.data.artist.items,
       UI.data.search.local, UI.data.search.remote, UI.data.library.items,
-      UI.data.localPlaylist.items];
+      UI.data.localPlaylist.items, Player.getQueue()];
+    navStack.forEach(function (entry) { if (entry.page) lists.push(entry.page.items); });
+    return lists;
+  }
+
+  function eachTrackCopy(fileId, fn) {
+    var lists = visibleTrackLists();
     for (var i = 0; i < lists.length; i++) {
       for (var j = 0; j < lists[i].length; j++) {
         if (lists[i][j] && lists[i][j].fileId === fileId) fn(lists[i][j]);
@@ -1133,6 +1178,16 @@
     eachTrackCopy(fileId, function (track) { track.isCached = cached; });
   }
 
+  function cacheCleared(result) {
+    var remaining = new Set(result.cached || []);
+    visibleTrackLists().forEach(function (items) {
+      items.forEach(function (item) { if (item.fileId) item.isCached = remaining.has(item.fileId); });
+    });
+    Player.refreshActions();
+    UI.toast(t('toast.cacheCleared'), 'success');
+    if (AppState.get().view === 'settings') loadSettings();
+  }
+
   /* Плеер держит свой объект текущего трека. Если сохранили тот же трек
      из списка или меню «…», флаг надо перенести и туда, иначе сердце
      в плеере останется в старом состоянии. */
@@ -1143,12 +1198,7 @@
   }
 
   async function loadLibrarySilently() {
-    try {
-      var res = await api.libraryList({ filter: 'all', sort: 'added' });
-      var items = Array.isArray(res) ? res : (res && res.items) || [];
-      AppState.set({ library: items });
-      UI.data.library.items = items;
-    } catch (e) { /* тихо: это фоновая синхронизация */ }
+    if (AppState.get().view === 'library') await loadLibrary(true);
   }
 
   async function enqueueTrack(track) {
@@ -1162,8 +1212,8 @@
       return;
     }
     try {
-      await api.downloadEnqueue([track]);
-      UI.toast(t('toast.downloadQueued'), 'success');
+      var result = await api.downloadEnqueue([track]);
+      UI.toast(t(result.accepted ? 'toast.downloadQueued' : 'toast.nothingToDownload'), 'info');
       if (AppState.get().view === 'downloads') loadDownloads();
     } catch (e) {
       UI.toast(errorText(e), 'error');
@@ -1171,11 +1221,9 @@
   }
 
   async function enqueueAll(tracks) {
-    // Уже скачанное не считаем: C# такие треки молча пропускает, и тост
-    // «добавлено 40» при нуле добавленных выглядел как обман. Особенно
-    // заметно при повторном нажатии «Скачать всё» на том же плейлисте.
+    // Копию из кэша тоже можно сохранить в новую папку без запроса к сети.
     var list = (tracks || []).filter(function (x) {
-      return x && !x.isRestricted && !x.isCached && x.fileId;
+      return x && !x.isRestricted && x.fileId;
     });
 
     if (!list.length) {
@@ -1189,8 +1237,8 @@
     }
 
     try {
-      await api.downloadEnqueue(list);
-      UI.toast(t('toast.downloadQueuedCount').replace('{n}', list.length), 'success');
+      var result = await api.downloadEnqueue(list);
+      UI.toast(t('toast.downloadQueuedCount').replace('{n}', result.accepted), 'success');
     } catch (e) {
       UI.toast(errorText(e), 'error');
     }
@@ -1377,6 +1425,8 @@
       try {
         await api.localPlaylistAddTrack(id, track);
         UI.toast(t('toast.addedToPlaylist'), 'success');
+        loadPlaylists();
+        if (AppState.get().view === 'localPlaylist' && UI.data.localPlaylist.id === id) openLocalPlaylist(id);
         UI.closeModal();
       } catch (err) {
         UI.toast(errorText(err), 'error');
@@ -1476,6 +1526,7 @@
      ------------------------------------------------------------------- */
 
   var saveTimer = 0;
+  var saveChain = Promise.resolve();
 
   function saveSettings(patch) {
     var s = AppState.get().settings || {};
@@ -1491,12 +1542,18 @@
       try { global.Equalizer.configure(next); } catch (e) { /* без звука не остаёмся */ }
     }
 
-    // Громкость и повтор меняются часто (каждый пиксель слайдера) —
-    // склеиваем записи в одну на 400 мс.
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      api.settingsSet(next).catch(function () { /* настройки не критичны */ });
-    }, 400);
+    function persist() {
+      if (demo) return;
+      saveChain = saveChain.then(function () { return api.settingsSet(next); }).catch(function (e) {
+        if (AppState.get().settings === next) AppState.set({ settings: s });
+        UI.toast(errorText(e), 'error');
+        if (AppState.get().view === 'settings') UI.render({ keepScroll: true });
+      });
+      return saveChain;
+    }
+    if ('downloadDir' in patch || 'organizeByArtist' in patch || 'maxParallelDownloads' in patch) return persist();
+    saveTimer = setTimeout(persist, 400);
   }
 
   /// Усиления полос из настроек в массив чисел.
@@ -1593,7 +1650,7 @@
         // превращался в 32-символьный fileId прямо на глазах.
         for (var k in d) {
           if (!Object.prototype.hasOwnProperty.call(d, k)) continue;
-          if (d[k] === undefined || d[k] === null || d[k] === '') continue;
+          if (d[k] == null || (k === 'title' && !d[k])) continue;
           items[i][k] = d[k];
         }
         return;
@@ -1623,8 +1680,8 @@
         dlNeedsRender = true;
       }
       found.state = d.state || 'running';
-      found.receivedBytes = Number(d.received) || 0;
-      found.totalBytes = Number(d.total) || found.totalBytes || 0;
+      found.receivedBytes = Number(d.receivedBytes) || 0;
+      found.totalBytes = Number(d.totalBytes) || 0;
       found.bytesPerSecond = Number(d.bytesPerSecond) || 0;
       if (d.title) found.title = d.title;
 
@@ -1645,20 +1702,14 @@
         errorMessage: ''
       });
 
-      // Галочка в плеере зажигается только здесь: до этого файла на диске
-      // ещё не было, и кнопка честно показывала стрелку.
-      // Очередь держит свои копии треков, снятые до загрузки, — иначе при
-      // переходе на этот трек стрелка снова стала бы «не скачано».
-      var q = Player.getQueue();
-      for (var qi = 0; qi < q.length; qi++) {
-        if (q[qi] && q[qi].fileId === d.fileId) q[qi].isCached = true;
-      }
       var cur = Player.getCurrent();
       var isCurrent = !!(cur && cur.fileId === d.fileId);
       refreshCachedFlags(d.fileId, true);
       if (isCurrent) Player.refreshActions();
 
-      if (isCurrent || AppState.get().view === 'downloads') UI.render({ keepScroll: true });
+      if (AppState.get().view === 'library' && UI.data.library.filter === 'downloaded') loadLibrarySilently();
+      else if (AppState.get().view === 'downloads') dlNeedsRender = true;
+      else if (AppState.get().view !== 'settings') UI.render({ keepScroll: true });
       scheduleDownloadsPatch();
     });
 
@@ -1667,21 +1718,17 @@
       upsertDownload({
         fileId: d.fileId,
         title: d.title || d.fileId,
-        state: 'failed',
-        receivedBytes: 0,
-        totalBytes: 0,
+        state: d.state || 'failed',
+        receivedBytes: d.receivedBytes || 0,
+        totalBytes: d.totalBytes || 0,
         bytesPerSecond: 0,
-        errorCode: d.code || 'unknown',
-        errorMessage: d.message || ''
+        errorCode: d.errorCode || 'unknown',
+        errorMessage: d.errorMessage || ''
       });
 
-      // Неудача не должна оставить залитую галочку: файла нет.
-      var qf = Player.getQueue();
-      for (var fi = 0; fi < qf.length; fi++) {
-        if (qf[fi] && qf[fi].fileId === d.fileId) qf[fi].isCached = false;
-      }
+      if (d.state !== 'cancelled') UI.toast(errorText({ code: d.errorCode }), 'error');
       var cur = Player.getCurrent();
-      refreshCachedFlags(d.fileId, false);
+      refreshCachedFlags(d.fileId, !!d.isCached);
       if (cur && cur.fileId === d.fileId) Player.refreshActions();
 
       if (AppState.get().view === 'downloads') UI.render({ keepScroll: true });
@@ -1733,7 +1780,8 @@
     bridge.on('player.command', function (d) {
       var action = d && d.action;
 
-      if (action === 'toggle') {
+      if (action === 'toggle' || (action === 'play' && !Player.isPlaying()) ||
+          (action === 'pause' && Player.isPlaying())) {
         Player.toggle();
       } else if (action === 'next') {
         Player.next(false);
@@ -1803,6 +1851,7 @@
   }
 
   function clearSearch() {
+    clearTimeout(searchTimer);
     var input = document.getElementById('search-input');
     var box = document.getElementById('searchbox');
     if (input) input.value = '';
@@ -1914,19 +1963,12 @@
       },
       'play-all': function () {
         var view = AppState.get().view;
-        var items = view === 'playlist' ? UI.data.playlist.items
-          : view === 'artist' ? UI.data.artist.items
-            : UI.data.localPlaylist.items;
-        if (!items || !items.length) {
-          UI.toast(t('player.queueEmpty'), 'info');
-          return;
-        }
-        Player.setQueue(items, 0);
+        if (view === 'playlist') return allPlaylistTracks(false);
+        playAll(view === 'artist' ? UI.data.artist.items : UI.data.localPlaylist.items);
       },
       'download-all': function () {
-        var items = AppState.get().view === 'playlist'
-          ? UI.data.playlist.items : UI.data.localPlaylist.items;
-        enqueueAll(items);
+        if (AppState.get().view === 'playlist') return allPlaylistTracks(true);
+        enqueueAll(UI.data.localPlaylist.items);
       },
       'open-url': function (ds, el) {
         var url = el.getAttribute('data-url');
@@ -2002,6 +2044,9 @@
 
         var db = document.querySelector('[data-eq-db="' + idx + '"]');
         if (db) db.textContent = (val > 0 ? '+' : '') + val;
+        el.style.setProperty('--val', ((val + 12) * 100 / 24) + '%');
+        var select = document.querySelector('[data-change="eq-preset"]');
+        if (select) select.value = 'custom';
 
         saveSettings(global.Equalizer
           ? global.Equalizer.patchForGains(gains)
@@ -2010,6 +2055,7 @@
 
       'eq-preamp': function (ds, el) {
         var val = Math.max(-12, Math.min(12, Number(el.value) || 0));
+        el.style.setProperty('--val', ((val + 12) * 100 / 24) + '%');
 
         var out = document.querySelector('[data-eq-preamp]');
         if (out) out.textContent = (val > 0 ? '+' : '') + val + ' ' + t('settings.eq.db');
@@ -2038,19 +2084,13 @@
         UI.render({ keepScroll: true });
       },
       'cache-clear': function () {
-        api.cacheClear(true).then(function () {
-          UI.toast(t('toast.cacheCleared'), 'success');
-          loadSettings();
-        }).catch(function (e) { UI.toast(errorText(e), 'error'); });
+        api.cacheClear(true).then(cacheCleared).catch(function (e) { UI.toast(errorText(e), 'error'); });
       },
       'cache-clear-all': function () {
         UI.confirm(t('settings.clearAll'), t('settings.clearAll.confirm'), t('settings.clearAll'), true)
           .then(function (ok) {
             if (!ok) return;
-            return api.cacheClear(false).then(function () {
-              UI.toast(t('toast.cacheCleared'), 'success');
-              loadSettings();
-            });
+            return api.cacheClear(false).then(cacheCleared);
           })
           .catch(function (e) { UI.toast(errorText(e), 'error'); });
       },
@@ -2062,6 +2102,10 @@
             UI.render({ keepScroll: true });
           }
         }).catch(function (e) { UI.toast(errorText(e), 'error'); });
+      },
+      'default-folder': function () {
+        saveSettings({ downloadDir: '' });
+        UI.render({ keepScroll: true });
       },
       'reveal-folder': function () {
         api.revealFolder().catch(function (e) { UI.toast(errorText(e), 'error'); });
@@ -2082,10 +2126,14 @@
       // Экран плейлиста/артиста тоже умеет ошибаться сетью — «Повторить»
       // должна работать так же, как у жанров.
       'retry-playlist': function () {
-        loadPlaylistPage(true);
+        openPlaylist(UI.data.playlist.id);
       },
+      'retry-local': function () { openLocalPlaylist(UI.data.localPlaylist.id); },
+      'retry-playlists': function () { loadPlaylists(); },
+      'retry-library': function () { loadLibrary(); },
+      'retry-search': function () { runSearch(UI.data.search.query); },
       'retry-artist': function () {
-        loadArtistPage(true);
+        openArtist(UI.data.artist.q);
       }
     };
   }
@@ -2117,6 +2165,7 @@
     input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         e.preventDefault();
+        clearTimeout(searchTimer);
         var q = input.value.trim();
         if (!q) return;
         if (AppState.get().view !== 'search') navigate('search', { query: q });
@@ -2198,10 +2247,7 @@
 
       appInfo = await api.appInfo();
 
-      // Кладём в общее состояние: экран настроек берёт оттуда платформу и
-      // каталог скачивания по умолчанию. Без этого «Папка по умолчанию»
-      // показывалась словами, а не путём, и кнопки выбора папки были видны
-      // на Android, где их нет.
+      // Платформа сообщает способ выбора и путь по умолчанию.
       UI.data.appInfo = appInfo;
 
       var ver = document.getElementById('app-version');

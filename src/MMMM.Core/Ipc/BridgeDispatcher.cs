@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading;
@@ -85,7 +86,7 @@ namespace MMMM.Core.Ipc
         {
             _downloads.ProgressChanged += dto => Emit(BridgeContract.Events.DownloadProgress, dto);
 
-            _downloads.Completed += track =>
+            _downloads.Completed += (track, path) =>
             {
                 // Отмечаем в библиотеке, что файл теперь в кэше. Без этого
                 // фильтр «Скачанные» всегда пуст: он смотрит на сохранённый
@@ -96,7 +97,7 @@ namespace MMMM.Core.Ipc
                 Emit(BridgeContract.Events.DownloadDone, new Dictionary<string, object>
                 {
                     { "fileId", track.FileId },
-                    { "path", _cache.GetPath(track.FileId) },
+                    { "path", path },
                     { "sizeBytes", _cache.GetSize(track.FileId) },
                     // Название передаём тоже: без него UI подставлял вместо
                     // заголовка 32-символьный fileId.
@@ -105,7 +106,11 @@ namespace MMMM.Core.Ipc
                 });
             };
 
-            _downloads.Failed += dto => Emit(BridgeContract.Events.DownloadFailed, dto);
+            _downloads.Failed += dto =>
+            {
+                dto.IsCached = _cache.Contains(dto.FileId, 0);
+                Emit(BridgeContract.Events.DownloadFailed, dto);
+            };
         }
 
         /// <summary>
@@ -255,11 +260,17 @@ namespace MMMM.Core.Ipc
                 case BridgeContract.Commands.CatalogGenreTracks:
                 {
                     string keyword = RequireKeyword(req);
+                    int limit = ReadLimit(req, 50);
+                    int offset = ReadOffset(req);
                     Page<Track> page = await _catalog
-                        .GetGenreTracksAsync(keyword, ReadLimit(req, 50), ReadOffset(req), ct)
+                        .GetGenreTracksAsync(keyword, limit, offset, ct)
                         .ConfigureAwait(false);
 
-                    return DtoMapper.ToDtoPage(page);
+                    PageDto<TrackDto> dto = DtoMapper.ToDtoPage(page);
+                    if (offset == 0 && dto.Items.Count == 0 && !dto.HasMore && _catalog.GetGenres().Any(g => g.Keyword == keyword))
+                        dto = await GenreSelectionAsync(keyword, limit, ct).ConfigureAwait(false);
+                    await EnrichAsync(dto.Items, ct).ConfigureAwait(false);
+                    return dto;
                 }
 
                 case BridgeContract.Commands.CatalogGenreAlbums:
@@ -508,6 +519,12 @@ namespace MMMM.Core.Ipc
                 {
                     string playlistId = RequireString(req, "playlistId");
                     List<Track> tracks = await _library.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false);
+                    foreach (var item in tracks)
+                    {
+                        if (!item.MissingMetadata) continue;
+                        item.Title = item.FileId;
+                        item.IsRestricted = !_cache.Contains(item.FileId, 0);
+                    }
                     List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
                     await EnrichAsync(dto, ct).ConfigureAwait(false);
                     return dto;
@@ -519,8 +536,8 @@ namespace MMMM.Core.Ipc
                 case BridgeContract.Commands.DownloadEnqueue:
                 {
                     List<Track> tracks = await ReadTrackListAsync(req, ct).ConfigureAwait(false);
-                    await _downloads.EnqueueAsync(tracks, ct).ConfigureAwait(false);
-                    return null;
+                    int accepted = await _downloads.EnqueueAsync(tracks, ct).ConfigureAwait(false);
+                    return new Dictionary<string, object> { { "accepted", accepted } };
                 }
 
                 case BridgeContract.Commands.DownloadCancel:
@@ -555,13 +572,14 @@ namespace MMMM.Core.Ipc
                         foreach (Track t in saved)
                             if (t != null && t.IsValid) keep.Add(t.FileId);
                     }
+                    foreach (var job in _downloads.Snapshot())
+                        if (job.State == "queued" || job.State == "running") keep.Add(job.FileId);
 
-                    // У TrimToLimit лимит 0 означает «без лимита», а нам нужна
-                    // именно полная очистка. Поэтому просим 1 байт: под нож
-                    // идёт всё, кроме явно сохранённого.
-                    int removed = ClearAll(keep);
+                    int removed = _cache.Clear(keep);
 
-                    return new Dictionary<string, object> { { "removed", removed }, { "kept", keep.Count } };
+                    var cached = new List<string>();
+                    foreach (var fileId in keep) if (_cache.Contains(fileId, 0)) cached.Add(fileId);
+                    return new Dictionary<string, object> { { "removed", removed }, { "kept", cached.Count }, { "cached", cached } };
                 }
 
                 // ----------------------------------------------------------
@@ -571,26 +589,16 @@ namespace MMMM.Core.Ipc
                 {
                     string fileId = RequireFileId(req);
 
-                    // Обычный путь: свой сервер. Он отдаёт из кэша, умеет
-                    // Range и работает офлайн.
-                    if (_server.Port != 0)
-                        return new Dictionary<string, object> { { "url", _server.GetMediaUrl(fileId) } };
-
-                    // Аварийный путь: сервер не поднялся (на Android это
-                    // возможно, если платформа не дала открыть сокет).
-                    // Тогда играем напрямую с mail.ru.
-                    //
-                    // Что теряем: кэш при воспроизведении и офлайн. Что
-                    // получаем: приложение не превращается в чёрный экран
-                    // из-за одной неработающей подсистемы. Скачивание при
-                    // этом продолжает работать — оно идёт мимо сервера.
-                    Log.Warn("SRV", "локальный сервер не запущен, играем напрямую");
-
-                    return new Dictionary<string, object>
+                    if (_server.Port == 0)
                     {
-                        { "url", "https://moosic.my.mail.ru/file/" + fileId + ".mp3" },
-                        { "direct", true }
-                    };
+                        try { await _server.StartAsync(ct).ConfigureAwait(false); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            throw new MusicApiException(BridgeContract.ErrorCodes.Unavailable,
+                                "Не удалось запустить локальный плеер", ex);
+                        }
+                    }
+                    return new Dictionary<string, object> { { "url", _server.GetMediaUrl(fileId) } };
                 }
 
                 case BridgeContract.Commands.PlayerSetPlaying:
@@ -664,6 +672,46 @@ namespace MMMM.Core.Ipc
             }
         }
 
+        // У Lofi и ряда других жанров нет собственного топа, но есть подборки.
+        // Берём до трёх списков последовательно и явно помечаем источник в UI.
+        private async Task<PageDto<TrackDto>> GenreSelectionAsync(string keyword, int limit, CancellationToken ct)
+        {
+            var lists = await _catalog.GetGenrePlaylistsAsync(keyword, 50, 0, ct).ConfigureAwait(false);
+            var selection = new PageDto<TrackDto> { TagKeyword = keyword };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int requested = 0;
+            MusicApiException failure = null;
+            foreach (var playlist in lists.Items)
+            {
+                if (selection.Items.Count >= limit || requested >= 3) break;
+                if (!playlist.IsValid) continue;
+                requested++;
+                try
+                {
+                    var page = await _catalog.GetPlaylistTracksAsync(playlist.Id, limit, 0, ct).ConfigureAwait(false);
+                    foreach (var track in page.Items)
+                    {
+                        if (track.IsValid && !track.IsRestricted && seen.Add(track.FileId))
+                            selection.Items.Add(DtoMapper.ToDto(track));
+                        if (selection.Items.Count >= limit) break;
+                    }
+                }
+                catch (MusicApiException ex)
+                {
+                    if (ex.Code == BridgeContract.ErrorCodes.Network || ex.Code == BridgeContract.ErrorCodes.Timeout)
+                    {
+                        failure = ex;
+                        break;
+                    }
+                    Log.Warn("API", "Плейлист жанра: " + ex.Code);
+                }
+            }
+            if (failure != null && selection.Items.Count == 0) throw failure;
+            selection.Total = selection.Items.Count;
+            selection.FromPlaylists = selection.Total != 0;
+            return selection;
+        }
+
         private AppInfoDto BuildAppInfo()
         {
             SettingsDto s = _settings.Current ?? new SettingsDto();
@@ -683,6 +731,8 @@ namespace MMMM.Core.Ipc
                 OsVersion = Environment.OSVersion.ToString(),
                 CacheDir = AppPaths.CacheDir,
                 DownloadDir = EffectiveDownloadDir(s),
+                DefaultDownloadDir = EffectiveDownloadDir(null),
+                UsesDocumentPicker = _host is IExportProvider,
                 CacheSizeBytes = stats.TotalBytes,
                 Online = _host.IsOnline(),
                 AccountHint = ""
@@ -725,19 +775,12 @@ namespace MMMM.Core.Ipc
             }
         }
 
-        private int ClearAll(HashSet<string> keep)
-        {
-            int removed = _cache.TrimToLimit(1, keep);
-            Log.Info("CACHE", "полная очистка: удалено файлов " + removed + ", сохранено " + keep.Count);
-            return removed;
-        }
-
         private string EffectiveDownloadDir(SettingsDto s)
         {
             if (s != null && !string.IsNullOrEmpty(s.DownloadDir))
                 return s.DownloadDir;
 
-            return AppPaths.DownloadsDir;
+            return (_host as IExportProvider)?.DefaultFolder ?? AppPaths.DownloadsDir;
         }
 
         private void EmitChanged()
@@ -958,14 +1001,14 @@ namespace MMMM.Core.Ipc
             var track = new Track
             {
                 FileId = ReadString(src, "fileId"),
-                TrackId = ReadInt(src, "trackId", 0),
+                TrackId = ReadLong(src, "trackId", 0),
                 Title = ReadString(src, "title"),
                 Artist = ReadString(src, "artist"),
-                ArtistId = ReadInt(src, "artistId", 0),
+                ArtistId = ReadLong(src, "artistId", 0),
                 Album = ReadString(src, "album"),
                 DurationSeconds = ReadInt(src, "durationSeconds", 0),
-                SizeBytes = ReadInt(src, "sizeBytes", 0),
-                PlayCount = ReadInt(src, "playCount", 0),
+                SizeBytes = ReadLong(src, "sizeBytes", 0),
+                PlayCount = ReadLong(src, "playCount", 0),
                 IsHq = ReadBool(src, "isHq", false),
                 IsRestricted = ReadBool(src, "isRestricted", false),
                 CoverUrl = ReadString(src, "coverUrl"),
@@ -1040,12 +1083,19 @@ namespace MMMM.Core.Ipc
                 string fileId = item.GetString() ?? "";
                 if (!IsFileId(fileId)) continue;
 
-                Track track = null;
+                Track track = _downloads.PreviousTrack(fileId);
+                if (track != null)
+                {
+                    result.Add(track);
+                    continue;
+                }
 
                 try
                 {
                     track = await _catalog.GetTrackAsync(fileId, ct).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) { throw; }
+                catch (MusicApiException ex) when (ex.Code == BridgeContract.ErrorCodes.Restricted) { throw; }
                 catch (Exception ex)
                 {
                     // Сеть могла отвалиться ровно сейчас. Скачивание от этого

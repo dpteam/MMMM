@@ -43,6 +43,9 @@ namespace MMMM.Droid
             try
             {
                 _activity.ReapplyInsets();
+#if MMMM_DEVICE_TEST
+                if (_activity.PackageName == "xyz.dartpower.mmmm.qa") DeviceProbe.Start(view);
+#endif
             }
             catch (Exception ex)
             {

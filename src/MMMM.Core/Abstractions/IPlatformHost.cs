@@ -54,8 +54,7 @@ namespace MMMM.Core.Abstractions
 
         /// <summary>
         /// Диалог выбора каталога. Возвращает путь или пустую строку, если
-        /// пользователь отменил. На Android вернуть пустую строку: там нет
-        /// понятия «любой каталог» без SAF, а SAF — отдельная задача.
+        /// пользователь отменил. Для системного провайдера путь может быть URI.
         /// </summary>
         Task<string> PickFolderAsync(CancellationToken ct);
 
@@ -88,5 +87,13 @@ namespace MMMM.Core.Abstractions
         /// На Windows метод ничего не делает: там строка заголовка системная.
         /// </summary>
         Task SetThemeAsync(string theme, CancellationToken ct);
+    }
+
+    /// <summary>Запись готового файла через системный провайдер вместо файловой системы.</summary>
+    public interface IExportProvider
+    {
+        string DefaultFolder { get; }
+        Task<string> ExportAsync(string folder, string[] directories, string name,
+            System.IO.Stream source, CancellationToken ct);
     }
 }

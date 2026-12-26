@@ -34,6 +34,11 @@ namespace MMMM.Core.Storage
             Write("INF", category, message);
         }
 
+        public static void Close()
+        {
+            lock (Sync) { CloseWriter(); }
+        }
+
         public static void Warn(string category, string message)
         {
             Write("WRN", category, message);

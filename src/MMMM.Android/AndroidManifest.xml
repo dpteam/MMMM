@@ -4,17 +4,14 @@
   <!--
     Интернет — единственное, что нужно для каталога и музыки.
     FOREGROUND_SERVICE + MEDIA_PLAYBACK — музыка продолжается в фоне.
-    POST_NOTIFICATIONS — с API 33 без него foreground-уведомление не видно,
-    и система убивает сервис.
+    POST_NOTIFICATIONS — для уведомлений на API 33+.
     ACCESS_NETWORK_STATE — проверка «есть ли сеть» через ConnectivityManager.
 
     Чего здесь НЕТ и почему:
       * WAKE_LOCK — не берём; звук идёт из WebView, а экран/system sleep
         Android обрабатывает сам для foreground-сервиса;
-      * READ_MEDIA_AUDIO и WRITE_EXTERNAL_STORAGE — экспорта в общую папку
-        «Музыка» пока нет, скачанное лежит внутри приложения. Объявлять
-        разрешение на медиафайлы, не используя его, — лишний вопрос от
-        пользователя и от Play Protect.
+      * READ_MEDIA_AUDIO и WRITE_EXTERNAL_STORAGE — свои файлы в Music с
+        API 29 публикует MediaStore, доступ к выбранной папке даёт SAF.
   -->
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

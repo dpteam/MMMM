@@ -195,6 +195,7 @@ namespace MMMM.Core.Abstractions
         /// Возвращает число удалённых файлов.
         /// </summary>
         int TrimToLimit(long limitBytes, ICollection<string> keepFileIds);
+        int Clear(ICollection<string> keepFileIds);
     }
 
     /// <summary>
@@ -203,15 +204,16 @@ namespace MMMM.Core.Abstractions
     /// </summary>
     public interface IDownloadManager
     {
-        Task EnqueueAsync(IEnumerable<Track> tracks, CancellationToken ct);
+        Task<int> EnqueueAsync(IEnumerable<Track> tracks, CancellationToken ct);
+        Track PreviousTrack(string fileId);
         void Cancel(string fileId);
         List<DownloadStateDto> Snapshot();
 
         /// <summary>Прогресс. Приходит часто, поэтому UI обязан батчить обновления.</summary>
         event Action<DownloadStateDto> ProgressChanged;
 
-        /// <summary>Файл готов и лежит в кэше.</summary>
-        event Action<Track> Completed;
+        /// <summary>Файл экспортирован. Второй аргумент — путь или URI созданного файла.</summary>
+        event Action<Track, string> Completed;
 
         event Action<DownloadStateDto> Failed;
     }

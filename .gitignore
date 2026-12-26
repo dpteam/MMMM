@@ -65,10 +65,8 @@ project.nuget.cache
 *.jks
 *.idsig
 
-# Ключ подписи альфа-сборок лежит в репозитории намеренно: иначе каждый
-# релиз подписывался новым ключом и не ставился поверх предыдущего
-# (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Исключение идёт после общего правила.
-!assets/signing/mmmm.keystore
+assets/signing/
+*.p12
 android/**/bin/
 android/**/obj/
 android/dist/

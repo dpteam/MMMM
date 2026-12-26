@@ -11,7 +11,7 @@
    https://mmmm.local, у потока — http://127.0.0.1:<порт>. Для обычного
    <audio> это неважно, но Web Audio с cross-origin источником без CORS
    даёт не ошибку, а тишину. Поэтому audio.crossOrigin = 'anonymous', а
-   MediaServer отвечает Access-Control-Allow-Origin: *.
+   MediaServer разрешает origin приложения.
 
    Если Web Audio недоступен или что-то пошло не так, модуль молча
    отключается: тишина вместо музыки — худший из возможных исходов.
@@ -47,7 +47,13 @@
   var enabled = false;
   var preampDb = 0;
   var gains = PRESETS.flat.slice();
+
+  // Граф эквалайзера сломан — работаем в обход, но элемент не оставляем
+  // без выхода. captured — элемент уже забран createMediaElementSource,
+  // вернуть его в «обычный режим» больше нельзя.
   var broken = false;
+  var captured = false;
+  var resumeBound = false;
 
   function clamp(v, lo, hi) {
     v = Number(v);
@@ -80,21 +86,46 @@
     return parts.join(',');
   }
 
+  function dbToGain(db) {
+    return Math.pow(10, clamp(db, MIN_DB, MAX_DB) / 20);
+  }
+
+  // При отказе фильтра оставляем источник подключённым к выходу.
+  function connectBypass() {
+    if (!ctx || !source) return false;
+    try { source.disconnect(); } catch (e) { /* ещё не был подключён */ }
+    try {
+      source.connect(ctx.destination);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /// Применить текущее состояние к графу. Вызывается на каждое изменение.
   function apply() {
     if (!ctx || !source) return;
 
     try {
       source.disconnect();
+    } catch (e) {
+      // disconnect() без аргументов в старых WebView мог бросить, если
+      // связей ещё нет. Это не повод оставаться без звука.
+    }
 
-      if (!enabled) {
-        // Настоящий обход, а не «все полосы в ноль»: так выключенный
-        // эквалайзер не тратит процессор на десятикратную фильтрацию.
+    if (!enabled || broken) {
+      // Настоящий обход, а не «все полосы в ноль»: так выключенный
+      // эквалайзер не тратит процессор на десятикратную фильтрацию.
+      try {
         source.connect(ctx.destination);
-        return;
+      } catch (e) {
+        broken = true;
       }
+      return;
+    }
 
-      preamp.gain.value = Math.pow(10, clamp(preampDb, MIN_DB, MAX_DB) / 20);
+    try {
+      preamp.gain.value = dbToGain(preampDb);
 
       source.connect(preamp);
 
@@ -107,26 +138,49 @@
 
       prev.connect(ctx.destination);
     } catch (e) {
-      // Граф мог быть уже разобран — не роняем воспроизведение.
+      // Источник уже отключён от preamp — без обхода была бы тишина.
       broken = true;
+      connectBypass();
     }
   }
 
-  /// Построить граф один раз. Возвращает true, если всё удалось.
+  /// Построить граф один раз. Возвращает true, если source готов.
   function build() {
-    if (ctx) return true;
-    if (broken || !isSupported() || !audioEl) return false;
+    if (ctx && source) return true;
+    if (broken || captured || !isSupported() || !audioEl) return false;
+
+    var Ctor = global.AudioContext || global.webkitAudioContext;
+    var localCtx;
+    try {
+      localCtx = new Ctor();
+    } catch (e) {
+      // Контекст мог не создаться до жеста или упереться в лимит —
+      // не помечаем модуль сломанным, попробуем на следующем запуске.
+      return false;
+    }
+
+    var localSource;
+    try {
+      localSource = localCtx.createMediaElementSource(audioEl);
+    } catch (e) {
+      // Элемент не забрали — обычное воспроизведение не пострадало.
+      // Контекст закрываем, чтобы не копить их при повторных попытках.
+      try { localCtx.close(); } catch (e2) { /* уже закрыт */ }
+      return false;
+    }
+
+    // С этого момента элемент отдаёт звук ТОЛЬКО через граф этого контекста.
+    captured = true;
+    ctx = localCtx;
+    source = localSource;
+    preamp = null;
+    filters = [];
 
     try {
-      var Ctor = global.AudioContext || global.webkitAudioContext;
-      ctx = new Ctor();
-
-      source = ctx.createMediaElementSource(audioEl);
-
       preamp = ctx.createGain();
       preamp.gain.value = 1;
 
-      filters = [];
+      var list = [];
       for (var i = 0; i < BANDS.length; i++) {
         var f = ctx.createBiquadFilter();
         f.type = 'peaking';
@@ -135,21 +189,49 @@
         // друга; при большем Q эквалайзер звучит как набор узких пиков.
         f.Q.value = 1.4;
         f.gain.value = 0;
-        filters.push(f);
+        list.push(f);
       }
-
-      apply();
-      return true;
+      filters = list;
     } catch (e) {
-      // Не смогли — значит элемент остаётся в обычном режиме. Это важно:
-      // после createMediaElementSource звук идёт ТОЛЬКО через граф, и если
-      // упасть после него, будет тишина. Поэтому сбрасываем всё, что успели.
+      // Упали после createMediaElementSource: просто сбросить переменные
+      // нельзя — элемент остался бы без выхода. Прокидываем source прямо
+      // в destination, чтобы музыка играла без эквалайзера.
       broken = true;
-      ctx = null;
-      source = null;
       preamp = null;
       filters = [];
+      connectBypass();
       return false;
+    }
+
+    apply();
+    return true;
+  }
+
+  /// Разбудить контекст. Вызывать синхронно из пользовательского жеста:
+  /// AudioContext, созданный до клика, стартует suspended, и без resume
+  /// весь звук через граф остаётся тишиной.
+  function resume() {
+    if (!audioEl) return;
+    if (enabled && !broken && !(ctx && source)) build();
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    if (typeof ctx.resume !== 'function') return;
+    try {
+      var p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {
+      // Старый WebView — молча живём дальше.
+    }
+  }
+
+  /// Любой жест на странице — шанс разбудить уснувший контекст.
+  function bindUnlock() {
+    if (resumeBound || !global.document || typeof global.document.addEventListener !== 'function') return;
+    resumeBound = true;
+    var names = ['pointerdown', 'touchstart', 'mousedown', 'keydown'];
+    for (var i = 0; i < names.length; i++) {
+      try {
+        global.document.addEventListener(names[i], resume, true);
+      } catch (e) { /* нет такого события — не страшно */ }
     }
   }
 
@@ -174,6 +256,14 @@
       } catch (e) {
         // Очень старый WebView — тогда просто не будет эквалайзера.
       }
+
+      bindUnlock();
+
+      // configure() могли вызвать раньше attach() — догоняем построение.
+      if (enabled) {
+        build();
+        resume();
+      }
     },
 
     /// Применить настройки из settings.json.
@@ -186,25 +276,26 @@
 
       if (!enabled) {
         apply();
+        if (ctx && source) resume();
         return;
       }
 
       // Строим лениво: пока эквалайзер выключен, AudioContext не нужен.
-      if (build()) {
-        // Контекст мог быть создан до жеста пользователя и «спать».
-        if (ctx.state === 'suspended') {
-          ctx.resume().catch(function () {});
-        }
-        apply();
+      // Свежепостроенный граф уже применён внутри build(); повторный apply
+      // нужен только при правке уже существующего графа.
+      var hadGraph = !!(ctx && source);
+      build();
+      if (ctx && source) {
+        resume();
+        if (hadGraph) apply();
       }
     },
 
-    /// Пользователь нажал play — самое время разбудить контекст.
-    resume: function () {
-      if (ctx && ctx.state === 'suspended') {
-        ctx.resume().catch(function () {});
-      }
-    },
+    /// Пользователь нажал play или трек выбрали из списка — самое время
+    /// разбудить контекст. Если графа ещё нет, а эквалайзер включён,
+    /// пробуем построить его заново (например, AudioContext не дался
+    /// при старте до жеста).
+    resume: resume,
 
     isActive: function () { return !!(enabled && ctx && source && !broken); },
 

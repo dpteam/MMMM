@@ -2000,6 +2000,15 @@ input.input:focus {
   width: 100%;
 }
 
+.settings .range::-webkit-slider-thumb { opacity: 1; }
+.export-folder { justify-content: flex-end; flex-wrap: wrap; max-width: 100%; }
+.export-folder > span { width: 100%; overflow-wrap: anywhere; text-align: right; }
+@media (max-width: 760px) {
+  .export-folder { justify-content: flex-start; }
+  .export-folder > span { text-align: left; }
+  .hero__meta .row { flex-wrap: wrap; }
+}
+
 .eq__preamp {
   flex-wrap: wrap;
 }

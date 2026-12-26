@@ -55,12 +55,9 @@ namespace MMMM.Core.Storage
 
             // Точки и пробелы в конце Windows молча съедает, из-за чего
             // «track.» и «track» — один файл на диске, но разные в нашей логике.
-            result = result.TrimEnd(' ', '.');
+            result = result.Trim(' ', '.');
 
-            if (result.Length > MaxLength)
-            {
-                result = result.Substring(0, MaxLength).TrimEnd(' ', '.');
-            }
+            result = Shorten(result, MaxLength, 240);
 
             if (result.Length == 0) return FallbackName;
 
@@ -136,12 +133,21 @@ namespace MMMM.Core.Storage
                 baseName = safeArtist + " - " + safeTitle;
             }
 
-            if (hasFileId && safeFileId.Length > 0) baseName += " [" + safeFileId + "]";
+            // Сохраняем идентификатор даже у длинных названий. Android ограничивает байты UTF-8.
+            string suffix = hasFileId && baseName != safeFileId ? " [" + Shorten(safeFileId, 32, 96) + "]" : "";
+            return Shorten(baseName, MaxLength - suffix.Length, 240 - Encoding.UTF8.GetByteCount(suffix)) + suffix + ".mp3";
+        }
 
-            // Расширение после обрезки: иначе Sanitize съел бы хвост вместе с ним.
-            if (baseName.Length > MaxLength) baseName = baseName.Substring(0, MaxLength).TrimEnd(' ', '.');
-
-            return baseName + ".mp3";
+        private static string Shorten(string value, int length, int bytes)
+        {
+            int end = 0;
+            foreach (var rune in value.EnumerateRunes())
+            {
+                if (end + rune.Utf16SequenceLength > length || bytes < rune.Utf8SequenceLength) break;
+                end += rune.Utf16SequenceLength;
+                bytes -= rune.Utf8SequenceLength;
+            }
+            return value.Substring(0, end).TrimEnd(' ', '.');
         }
 
         private static string CollapseSpaces(string value)

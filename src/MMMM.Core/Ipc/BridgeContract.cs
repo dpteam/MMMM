@@ -103,7 +103,7 @@ namespace MMMM.Core.Ipc
             public const string LocalPlaylistTracks = "localPlaylists.tracks";
 
             // --- скачивание и кэш -------------------------------------------
-            /// <summary>Поставить в очередь. Пачкой: { fileIds: string[] }.</summary>
+            /// <summary>{ tracks: TrackDto[] } или { fileIds: string[] }. Ответ: { accepted }.</summary>
             public const string DownloadEnqueue = "download.enqueue";
             public const string DownloadCancel = "download.cancel";
             /// <summary>Текущее состояние очереди. Ответ: DownloadStateDto[].</summary>
@@ -144,11 +144,11 @@ namespace MMMM.Core.Ipc
 
         public static class Events
         {
-            /// <summary>{ fileId, received, total, bytesPerSecond, state }.</summary>
+            /// <summary>DownloadStateDto: receivedBytes, totalBytes и состояние.</summary>
             public const string DownloadProgress = "download.progress";
             /// <summary>{ fileId, path, sizeBytes }.</summary>
             public const string DownloadDone = "download.done";
-            /// <summary>{ fileId, code, message }.</summary>
+            /// <summary>DownloadStateDto: errorCode, errorMessage и состояние.</summary>
             public const string DownloadFailed = "download.failed";
             /// <summary>Библиотека изменилась: UI перечитывает список.</summary>
             public const string LibraryChanged = "library.changed";
@@ -192,6 +192,7 @@ namespace MMMM.Core.Ipc
             public const string Restricted = "restricted";
             public const string DiskFull = "disk_full";
             public const string Permission = "permission";
+            public const string Export = "export";
             public const string Cancelled = "cancelled";
         }
     }
@@ -209,6 +210,8 @@ namespace MMMM.Core.Ipc
         public string OsVersion = "";
         public string CacheDir = "";
         public string DownloadDir = "";
+        public string DefaultDownloadDir = "";
+        public bool UsesDocumentPicker;
         public long CacheSizeBytes;
         public bool Online;
         public string AccountHint = "";       // пусто: работаем без логина
@@ -279,6 +282,8 @@ namespace MMMM.Core.Ipc
         public int NextOffset = -1;
         public bool HasMore;
         public string TagKeyword = "";
+        /// <summary>Подборка из публичных плейлистов жанра при пустой выдаче треков.</summary>
+        public bool FromPlaylists;
     }
 
     public sealed class SearchResultDto
@@ -320,6 +325,7 @@ namespace MMMM.Core.Ipc
         public double BytesPerSecond;
         public string ErrorCode = "";
         public string ErrorMessage = "";
+        public bool IsCached;
     }
 
     public sealed class CacheStatsDto

@@ -70,14 +70,10 @@ namespace MMMM.Core.Storage
         public static string ReadAllTextOrNull(string path)
         {
             if (path == null) return null;
-            if (!File.Exists(path)) return null;
-
-            // detectEncodingFromByteOrderMarks: чужой файл с BOM прочитается
-            // корректно, а не начнётся с невидимого \uFEFF.
-            using (StreamReader reader = new StreamReader(path, Encoding.UTF8, true))
-            {
-                return reader.ReadToEnd();
-            }
+            // File.Exists скрывает ошибки доступа, что приводит к потере данных.
+            try { return File.ReadAllText(path, Encoding.UTF8); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
         }
 
         private static string BuildTempPath(string dir, string fileName)

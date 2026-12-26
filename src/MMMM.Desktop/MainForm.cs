@@ -35,7 +35,7 @@ namespace MMMM.Desktop
         {
             _services = services;
 
-            Text = "MMMM — My Mir Mail Music";
+            Text = WindowTitle;
 
             // Иконка окна. Без этой строки в заголовке и на панели задач
             // рисуется стандартная иконка WinForms, хотя у exe она есть:
@@ -82,6 +82,8 @@ namespace MMMM.Desktop
                 _tray.NotifyMinimized();
             }
         }
+
+        internal const string WindowTitle = "MMMM — My Mir Mail Music";
 
         private void RestoreFromTray()
         {
@@ -410,7 +412,8 @@ namespace MMMM.Desktop
 
                     bool backOk = string.Equals(backResult, "false", StringComparison.OrdinalIgnoreCase);
 
-                    FinishSmoke(bridgeOk && backOk ? 0 : 1);
+                    bool albumOk = bridgeOk && backOk && await CheckAlbumAsync(core).ConfigureAwait(true);
+                    FinishSmoke(albumOk ? 0 : 1);
                 }
                 catch (Exception ex)
                 {
@@ -418,6 +421,76 @@ namespace MMMM.Desktop
                     FinishSmoke(1);
                 }
             };
+        }
+
+        // Изолированный профиль --smoke: проверяем кнопки, реальный мост и
+        // декодирование из локального кэша без сетевого запроса к музыке.
+        private static async Task<bool> CheckAlbumAsync(CoreWebView2 core)
+        {
+            var frames = new byte[417 * 240];
+            for (int i = 0; i < frames.Length; i += 417)
+            {
+                frames[i] = 255; frames[i + 1] = 251; frames[i + 2] = 144;
+            }
+            string dir = Path.Combine(AppPaths.CacheDir, "ab");
+            Directory.CreateDirectory(dir);
+            string testId = "ab" + Guid.NewGuid().ToString("N").Substring(2);
+            string path = Path.Combine(dir, testId + ".mp3");
+            await File.WriteAllBytesAsync(path, frames);
+            await core.ExecuteScriptAsync("""
+                (async function () {
+                  const wait = async test => {
+                    for(let i = 0; i < 100; i++) {
+                      if(test()) return;
+                      await new Promise(r => setTimeout(r, 80));
+                    }
+                    throw Error(String(test));
+                  };
+                  try {
+                    await wait(() => document.querySelector('.genre-card'));
+                    const t = {fileId:'ab00112233445566778899aabbccddee',title:'Smoke',artist:'Test',sizeBytes:100080};
+                    const pl = await api.localPlaylistCreate('Smoke');
+                    await api.localPlaylistAddTrack(pl.id,t);
+                    app.navigate('playlists');
+                    await wait(() => document.querySelector('[data-action="open-local-playlist"]'));
+                    document.querySelector('[data-action="open-local-playlist"]').click();
+                    await wait(() => document.querySelector('.track'));
+                    if (!UI.data.localPlaylist.items[0].isCached) throw Error('cache');
+                    await api.localPlaylistDelete(pl.id);
+                    api.genreInfo = async () => ({});
+                    api.genreTracks = async () => ({items:[t]});
+                    api.genreAlbums = async () => ({items:[{name:'Smoke',id:'123',trackCount:4,isAlbum:true}]});
+                    api.playlistTracks = async ({offset}) => offset === 0
+                      ? {items:[1,2,3].map(i => ({...t,isRestricted:true})),nextOffset:3,hasMore:true}
+                      : {items:[t],nextOffset:-1,hasMore:false};
+                    app.navigate('genre',{keyword:'test'});
+                    document.querySelector('[data-tab="albums"]').click();
+                    await wait(() => document.querySelector('[data-action="open-playlist"]'));
+                    document.querySelector('[data-action="open-playlist"]').click();
+                    await wait(() => document.querySelectorAll('.track').length===3);
+                    document.querySelector('[data-action="play-all"]').click();
+                    await wait(() => document.getElementById('pl-cur').textContent!=='0:00');
+                    if(Player.getIndex() !== 3) throw Error('index');
+                    Player.stop();
+                    document.querySelector('[data-action="back"]').click();
+                    if(!document.querySelector('[data-tab="albums"].is-active')) throw Error('back');
+                    window.__album = 'ok';
+                  } catch (e) { window.__album = String(e); }
+                })();
+                """.Replace("ab00112233445566778899aabbccddee", testId, StringComparison.Ordinal));
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < deadline)
+            {
+                string result = await core.ExecuteScriptAsync("window.__album || null");
+                if (result != "null")
+                {
+                    Console.WriteLine("smoke album: " + result);
+                    File.Delete(path);
+                    return result == "\"ok\"";
+                }
+                await Task.Delay(100);
+            }
+            return false;
         }
 
         private void FinishSmoke(int code)
@@ -458,7 +531,7 @@ namespace MMMM.Desktop
                 // только безопасность, но и офлайн.
                 string headers = "Content-Type: " + asset.Item2 + "\r\n"
                                + "Content-Security-Policy: default-src 'self' 'unsafe-inline' data: blob: http://127.0.0.1:*; "
-                               + "media-src http://127.0.0.1:* https://moosic.my.mail.ru; "
+                               + "media-src http://127.0.0.1:*; "
                                + "img-src 'self' data: https: http:; "
                                + "connect-src 'self' http://127.0.0.1:*\r\n";
 
@@ -495,21 +568,6 @@ namespace MMMM.Desktop
             catch (Exception ex)
             {
                 Log.Warn("APP", "трей: " + ex.Message);
-            }
-
-            // Останавливаем сервер и качалку синхронно, но с ограничением:
-            // человек закрыл окно — приложение обязано закрыться, а не
-            // ждать, пока догрузится трек.
-            try
-            {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
-                {
-                    _services.StopAsync(cts.Token).GetAwaiter().GetResult();
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("APP", "остановка: " + ex.Message);
             }
 
             Log.Info("APP", "выход");

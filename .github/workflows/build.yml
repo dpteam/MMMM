@@ -204,7 +204,20 @@ jobs:
             -o publish -v minimal
 
       - name: Build Android
-        run: dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MMMM_KEYSTORE_BASE64 }}
+          MMMM_SIGNING_PASSWORD: ${{ secrets.MMMM_SIGNING_PASSWORD }}
+        run: |
+          if (!$env:KEYSTORE_BASE64 -or !$env:MMMM_SIGNING_PASSWORD) { throw 'Configure the private APK signing key before releasing.' }
+          $env:MMMM_KEYSTORE = Join-Path $env:RUNNER_TEMP 'mmmm.p12'
+          try {
+            [IO.File]::WriteAllBytes($env:MMMM_KEYSTORE, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+            Remove-Item Env:KEYSTORE_BASE64
+            dotnet build src/MMMM.Android/MMMM.Android.csproj -c Release -v minimal
+            if ($LASTEXITCODE) { throw 'Android build failed' }
+          } finally {
+            Remove-Item $env:MMMM_KEYSTORE -ErrorAction SilentlyContinue
+          }
         shell: pwsh
 
       - name: Package
@@ -220,10 +233,15 @@ jobs:
           Compress-Archive -Path publish/* -DestinationPath "MMMM-$tag-win-x64.zip"
 
           # Android: один подписанный APK с понятным именем.
-          $apk = Get-ChildItem -Path bin/MMMM.Android -Recurse -Filter "*-Signed.apk" |
+          $apk = Get-ChildItem -Path bin/MMMM.Android -Recurse -Filter "xyz.dartpower.mmmm-Signed.apk" |
                  Select-Object -First 1
 
           if (-not $apk) { throw "APK not produced" }
+          $signer = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object FullName -Descending | Select-Object -First 1
+          $signature = & $signer.FullName verify --print-certs $apk.FullName
+          if ($LASTEXITCODE -or !($signature -match 'certificate SHA-256 digest: 9c6927f629efe5cc10818c2c721851bab5af1729373399dafc919828fc0530fc')) {
+            throw 'Unexpected APK signing certificate'
+          }
           Write-Host "apk: $($apk.FullName)"
 
           Copy-Item $apk.FullName "MMMM-$tag-android.apk"

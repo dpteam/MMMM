@@ -103,13 +103,8 @@ namespace MMMM.Core.Cache
                 return false;
             }
 
-            if (expectedSize <= 0 || size == expectedSize) return true;
-
-            // Размер не совпал — файл битый (оборванная запись, чужое вмешательство).
-            // Удаляем сразу: иначе этот мусор занимает место вечно, а трек
-            // каждый раз будет «скачан», но не заиграет.
-            TryDeleteFile(path);
-            return false;
+            // Просмотр каталога со старыми метаданными не должен удалять офлайн-файл.
+            return size > 0 && (expectedSize <= 0 || size == expectedSize);
         }
 
         public long GetSize(string fileId)
@@ -224,9 +219,8 @@ namespace MMMM.Core.Cache
         {
             CacheStatsDto stats = new CacheStatsDto();
 
-            // Считаем только готовые файлы: .part — это ещё не кэш, и показывать
-            // его в «занято» значит обещать пользователю больше, чем есть.
-            List<FileInfo> files = CollectCommittedFiles();
+            List<FileInfo> files = CollectFiles(FileExt);
+            files.AddRange(CollectFiles(FileExt + PartialExt));
             for (int i = 0; i < files.Count; i++)
             {
                 try
@@ -243,15 +237,25 @@ namespace MMMM.Core.Cache
             return stats;
         }
 
+        public int Clear(ICollection<string> keepFileIds)
+        {
+            var keep = BuildKeepSet(keepFileIds);
+            int removed = RemoveOrphanedParts(keep, true);
+            foreach (var file in CollectFiles(FileExt))
+                if (!keep.Contains(Path.GetFileNameWithoutExtension(file.Name)) && TryDeleteFile(file.FullName)) removed++;
+            return removed;
+        }
+
         public int TrimToLimit(long limitBytes, ICollection<string> keepFileIds)
         {
             // 0 и отрицательное — «без лимита». Иначе пустой лимит означал бы
             // «удалить весь кэш» при каждом старте.
             if (limitBytes <= 0) return 0;
 
-            int removedParts = RemoveOrphanedParts();
+            HashSet<string> keep = BuildKeepSet(keepFileIds);
+            int removedParts = RemoveOrphanedParts(keep, false);
 
-            List<FileInfo> files = CollectCommittedFiles();
+            List<FileInfo> files = CollectFiles(FileExt);
 
             long total = 0;
             List<FileInfo> alive = new List<FileInfo>(files.Count);
@@ -268,9 +272,7 @@ namespace MMMM.Core.Cache
                 }
             }
 
-            if (total <= limitBytes) return 0;
-
-            HashSet<string> keep = BuildKeepSet(keepFileIds);
+            if (total <= limitBytes) return removedParts;
 
             // Сначала самые старые: кэш — это «что слушал недавно», свежее ценнее.
             alive.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
@@ -302,16 +304,19 @@ namespace MMMM.Core.Cache
         }
 
         /// <summary>
-        /// Удалить .part-файлы старше суток. Возвращает число удалённых.
+        /// Автоматически удаляем только старые части, вручную — все неактивные.
         /// </summary>
-        private int RemoveOrphanedParts()
+        private int RemoveOrphanedParts(HashSet<string> keep, bool includeRecent)
         {
-            List<FileInfo> parts = CollectOrphanedParts();
+            List<FileInfo> parts = CollectFiles(FileExt + PartialExt);
+            var threshold = DateTime.UtcNow.AddDays(-1);
             int removed = 0;
 
             for (int i = 0; i < parts.Count; i++)
             {
-                if (TryDeleteFile(parts[i].FullName)) removed++;
+                if (!includeRecent && parts[i].LastWriteTimeUtc >= threshold) continue;
+                string name = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(parts[i].Name));
+                if (!keep.Contains(name) && TryDeleteFile(parts[i].FullName)) removed++;
             }
 
             if (removed > 0)
@@ -380,65 +385,10 @@ namespace MMMM.Core.Cache
         }
 
         /// <summary>
-        /// Обойти дерево кэша и вернуть готовые .mp3. Ручной обход, а не
-        /// EnumerateFiles("*.mp3"): на Windows шаблон по историческим причинам
-        /// цепляет и «.mp3.part», а на Android поведение зависит от ФС.
-        /// Сравнение по концу имени одинаково предсказуемо везде.
+        /// При очистке затрагиваем только файлы с именем кэша и не выходим
+        /// за пределы каталога через ссылки и точки подключения.
         /// </summary>
-        /// <summary>
-        /// Собрать «осиротевшие» .part-файлы — недокачанные куски.
-        ///
-        /// Зачем отдельно: .part не попадает в CollectCommittedFiles (тот
-        /// ищет .mp3), поэтому не считался в GetStats и не удалялся ни
-        /// лимитом, ни «Очистить кэш». Пользователь отменял 30 загрузок —
-        /// и 300 МБ лежали навсегда, а настройки показывали «0 Б».
-        ///
-        /// Удаляем только те, что старше суток: свежий .part — это
-        /// незавершённая загрузка, которую можно докачать, её трогать нельзя.
-        /// </summary>
-        private List<FileInfo> CollectOrphanedParts()
-        {
-            List<FileInfo> result = new List<FileInfo>();
-            Stack<string> pending = new Stack<string>();
-            pending.Push(_root);
-
-            DateTime threshold = DateTime.UtcNow.AddDays(-1);
-
-            while (pending.Count > 0)
-            {
-                string dir = pending.Pop();
-
-                string[] subdirs;
-                try { subdirs = Directory.GetDirectories(dir); }
-                catch (Exception) { subdirs = Array.Empty<string>(); }
-
-                for (int i = 0; i < subdirs.Length; i++) pending.Push(subdirs[i]);
-
-                string[] files;
-                try { files = Directory.GetFiles(dir); }
-                catch (Exception) { continue; }
-
-                for (int i = 0; i < files.Length; i++)
-                {
-                    string path = files[i];
-                    if (!path.EndsWith(PartialExt, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    try
-                    {
-                        FileInfo info = new FileInfo(path);
-                        if (info.Exists && info.LastWriteTimeUtc < threshold) result.Add(info);
-                    }
-                    catch (Exception)
-                    {
-                        // Файл исчез между перечислением и проверкой.
-                    }
-                }
-            }
-
-            return result;
-        }
-
-        private List<FileInfo> CollectCommittedFiles()
+        private List<FileInfo> CollectFiles(string suffix)
         {
             List<FileInfo> result = new List<FileInfo>();
             Stack<string> pending = new Stack<string>();
@@ -459,7 +409,15 @@ namespace MMMM.Core.Cache
                     subdirs = Array.Empty<string>();
                 }
 
-                for (int i = 0; i < subdirs.Length; i++) pending.Push(subdirs[i]);
+                foreach (string child in subdirs)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) == 0) pending.Push(child);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
 
                 string[] files;
                 try
@@ -474,7 +432,8 @@ namespace MMMM.Core.Cache
                 for (int i = 0; i < files.Length; i++)
                 {
                     string path = files[i];
-                    if (!path.EndsWith(FileExt, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (TryNormalize(Path.GetFileName(path)[..^suffix.Length]) == null) continue;
 
                     try
                     {

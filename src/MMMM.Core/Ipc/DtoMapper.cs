@@ -51,7 +51,7 @@ namespace MMMM.Core.Ipc
                 SizeBytes = t.SizeBytes,
                 PlayCount = t.PlayCount,
                 IsHq = t.IsHq,
-                IsRestricted = t.IsRestricted,
+                IsRestricted = t.IsRestricted || !t.IsValid,
                 CoverUrl = t.CoverUrl ?? "",
                 UrlId = t.UrlId ?? ""
             };

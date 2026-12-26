@@ -55,7 +55,11 @@ namespace MMMM.Desktop
                 return SelfTest.Run(online);
             }
 
-            using (var mutex = new Mutex(true, MutexName, out bool isFirst))
+            bool smoke = args != null && Array.IndexOf(args, "--smoke") >= 0;
+            string smokeRoot = smoke ? Directory.CreateTempSubdirectory("mmmm-smoke-").FullName : null;
+            if (smoke) Environment.SetEnvironmentVariable("MMMM_DATA_DIR", smokeRoot);
+
+            using (var mutex = new Mutex(true, smoke ? null : MutexName, out bool isFirst))
             {
                 if (!isFirst)
                 {
@@ -68,8 +72,6 @@ namespace MMMM.Desktop
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-
-                bool smoke = args != null && Array.IndexOf(args, "--smoke") >= 0;
 
                 if (smoke)
                 {
@@ -126,12 +128,23 @@ namespace MMMM.Desktop
                 // null — диалог уходил в фоновый поток.
                 host.AttachOwner(form);
 
-                Application.Run(form);
-
-                // Освобождаем хост: он держит HttpClient и пул сокетов.
-                try { host.Dispose(); } catch (Exception) { }
+                try { Application.Run(form); }
+                finally
+                {
+                    // Дожидаемся остановки после выхода из цикла сообщений окна.
+                    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    try { services.StopAsync(stop.Token).WaitAsync(stop.Token).GetAwaiter().GetResult(); }
+                    catch (OperationCanceledException) { Log.Warn("APP", "Таймаут остановки"); }
+                }
 
                 Log.Info("APP", "остановлен");
+                if (smoke)
+                {
+                    Log.Close();
+                    try { Directory.Delete(smokeRoot, true); }
+                    catch (IOException) { /* WebView2 ещё закрывает профиль. */ }
+                    catch (UnauthorizedAccessException) { }
+                }
 
                 return smoke ? form.SmokeExitCode : 0;
             }
@@ -152,7 +165,7 @@ namespace MMMM.Desktop
         {
             try
             {
-                Process current = Process.GetCurrentProcess();
+                using var current = Process.GetCurrentProcess();
 
                 foreach (Process p in Process.GetProcessesByName(current.ProcessName))
                 {
@@ -188,10 +201,10 @@ namespace MMMM.Desktop
                 GetWindowThreadProcessId(hWnd, out int pid);
                 if (pid != processId) return true;
 
-                // Только окна с заголовком: у служебных окон WebView2 и
-                // скрытых хелперов заголовок пуст.
-                int length = GetWindowTextLength(hWnd);
-                if (length == 0) return true;
+                // У вспомогательных окон WinForms тоже бывают заголовки.
+                var title = new System.Text.StringBuilder(128);
+                GetWindowText(hWnd, title, title.Capacity);
+                if (title.ToString() != MainForm.WindowTitle) return true;
 
                 found = hWnd;
                 return false;
@@ -208,8 +221,8 @@ namespace MMMM.Desktop
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int processId);
 
-        [DllImport("user32.dll")]
-        private static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int length);
 
         private const int SwRestore = 9;
 

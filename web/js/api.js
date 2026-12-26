@@ -209,12 +209,11 @@
 
     /* --- загрузки и кэш --- */
     downloadEnqueue: function (tracks) {
-      var ids = [];
-      (tracks || []).forEach(function (t) {
-        var id = typeof t === 'string' ? t : (t && t.fileId);
-        if (id) ids.push(id);
-      });
-      return call(CMD.DOWNLOAD_ENQUEUE, { fileIds: ids });
+      // У альбома уже есть названия и признаки доступности. Повторные запросы
+      // метаданных для каждого трека могли занять весь таймаут моста.
+      if (tracks && tracks.every(function (x) { return typeof x === 'string'; }))
+        return call(CMD.DOWNLOAD_ENQUEUE, { fileIds: tracks });
+      return call(CMD.DOWNLOAD_ENQUEUE, { tracks: tracks || [] });
     },
     downloadCancel: function (fileId) { return value(CMD.DOWNLOAD_CANCEL, { fileId: fileId }); },
     downloadList: function () { return call(CMD.DOWNLOAD_LIST); },

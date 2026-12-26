@@ -35,6 +35,7 @@ namespace MMMM.Desktop
             CheckAssets();
             CheckGenres();
             CheckCache();
+            CheckStorageAsync().GetAwaiter().GetResult();
             CheckCultures();
             CheckWebViewRuntime();
             CheckServerAsync().GetAwaiter().GetResult();
@@ -198,7 +199,7 @@ namespace MMMM.Desktop
             {
                 "/index.html", "/css/app.css", "/css/theme.css",
                 "/js/bridge.js", "/js/api.js", "/js/state.js",
-                "/js/player.js", "/js/ui.js", "/js/app.js",
+                "/js/player.js", "/js/equalizer.js", "/js/ui.js", "/js/app.js",
                 "/i18n/ru.json", "/i18n/en.json"
             };
 
@@ -302,6 +303,55 @@ namespace MMMM.Desktop
                 string version = CoreWebView2Environment.GetAvailableBrowserVersionString();
                 return !string.IsNullOrEmpty(version);
             });
+        }
+
+        private static async Task CheckStorageAsync()
+        {
+            var root = System.IO.Directory.CreateTempSubdirectory("mmmm-storage-");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var ct = timeout.Token;
+            try
+            {
+                string PathOf(string name) => System.IO.Path.Combine(root.FullName, name);
+                Core.Storage.LibraryStore Store() => new Core.Storage.LibraryStore(PathOf("library.json"), PathOf("playlists.json"));
+                var store = Store();
+                var song = new Core.Models.Track { FileId = new string('a', 32), Artist = "Test", Title = "Test", IsRestricted = true };
+                var playlist = await store.CreatePlaylistAsync("Test", ct);
+                await store.AddTrackAsync(song, ct);
+                await store.AddToPlaylistAsync(playlist.Id, song, ct);
+                song.Title = "Second";
+                await store.AddToPlaylistAsync(playlist.Id, song, ct);
+                await store.RemoveTrackAsync(song.FileId, ct);
+                var restored = await Store().GetPlaylistTracksAsync(playlist.Id, ct);
+                Check("плейлист независим от библиотеки", () => restored.Count == 1 && restored[0].Title == "Second" && restored[0].IsRestricted);
+
+                song.IsRestricted = false;
+                var cache = new Core.Cache.MediaCache(PathOf("cache"));
+                using (var part = cache.OpenPartialWrite(song.FileId)) part.WriteByte(42);
+                cache.Commit(song.FileId, 1);
+                Check("просмотр не удаляет кэш", () => !cache.Contains(song.FileId, 2) && cache.Contains(song.FileId, 1));
+                var settings = new Core.Ipc.SettingsDto { DownloadDir = cache.RootDir, OrganizeByArtist = true };
+                var manager = new Core.Download.DownloadManager(cache, PathOf("export"), () => settings);
+                var failure = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var success = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                manager.Failed += state => failure.TrySetResult(state.ErrorCode);
+                manager.Completed += (_, path) => success.TrySetResult(path);
+                int accepted = await manager.EnqueueAsync(new[] { song, song }, ct);
+                var error = await failure.Task.WaitAsync(ct);
+                Check("экспорт в кэш отклонён, дубликат пропущен", () => accepted == 1 && error == "export");
+                settings.DownloadDir = PathOf("Music");
+                await manager.EnqueueAsync(new[] { song }, ct);
+                string target = await success.Task.WaitAsync(ct);
+                Check("повтор из кэша в новую папку", () => target.StartsWith(PathOf("Music"), StringComparison.Ordinal) && System.IO.File.ReadAllBytes(target)[0] == 42);
+                manager.Stop();
+                string second = new string('b', 32);
+                using (var part = cache.OpenPartialWrite(second)) part.WriteByte(7);
+                Check("части учтены в статистике", () => cache.GetStats().TotalBytes == 2);
+                Check("очистка сохраняет активную часть", () => cache.Clear(new[] { second }) == 1 && cache.GetPartialSize(second) == 1);
+                Check("очистка не затрагивает экспорт", () => cache.Clear(Array.Empty<string>()) == 1 && System.IO.File.Exists(target));
+            }
+            catch (Exception ex) { Report("хранилище", false, ex.Message); }
+            finally { root.Delete(true); }
         }
 
         private static async Task CheckServerAsync()

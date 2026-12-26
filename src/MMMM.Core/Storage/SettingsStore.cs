@@ -25,11 +25,10 @@ namespace MMMM.Core.Storage
 
         private readonly object _sync = new object();
 
-        /// <summary>Отдельный lock на диск: чтение/запись файла не должны пересекаться,
-        /// а держать _sync на время I/O нельзя — Current читают часто.</summary>
-        private readonly object _ioLock = new object();
+        private readonly SemaphoreSlim _io = new SemaphoreSlim(1, 1);
 
         private readonly string _path;
+        private bool _unreadable;
 
         private SettingsDto _current = CreateDefaults();
 
@@ -54,70 +53,60 @@ namespace MMMM.Core.Storage
             }
         }
 
-        public Task LoadAsync(CancellationToken ct)
+        public async Task LoadAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
 
             SettingsDto loaded;
 
-            lock (_ioLock)
+            await _io.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
                 ct.ThrowIfCancellationRequested();
 
                 try
                 {
                     loaded = JsonFile.Load<SettingsDto>(_path, CreateDefaults);
+                    _unreadable = false;
                 }
                 catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
                 {
-                    // Настройки — не пользовательские данные: потерять их
-                    // неприятно, но пережить можно, а не запуститься — нельзя.
-                    // Работаем на дефолтах и разрешаем запись: иначе смена
-                    // темы/громкости в этой сессии не сохранится вообще.
+                    // Дефолты допустимы только для чтения до следующего запуска.
+                    _unreadable = true;
                     Log.Error("STORE", "настройки не прочитаны, взяты по умолчанию: " + ex.Message);
                     loaded = CreateDefaults();
                 }
+                Normalize(loaded);
+                lock (_sync) { _current = loaded; }
             }
-
-            Normalize(loaded);
-
-            lock (_sync)
-            {
-                _current = loaded;
-            }
-
-            return Task.CompletedTask;
+            finally { _io.Release(); }
         }
 
-        public Task SaveAsync(SettingsDto settings, CancellationToken ct)
+        public async Task SaveAsync(SettingsDto settings, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
 
             SettingsDto value = settings == null ? CreateDefaults() : settings;
-            Normalize(value);
 
             // Сохраняем копию, а не сам объект: вызывающий код продолжает держать
             // ссылку на SettingsDto и может менять её без нашего ведома.
             SettingsDto copy = Clone(value);
+            Normalize(copy);
 
-            lock (_ioLock)
+            await _io.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
                 ct.ThrowIfCancellationRequested();
+                if (_unreadable) throw new UnauthorizedAccessException("Настройки не удалось прочитать");
                 JsonFile.Save(_path, copy);
 
-                // _current присваиваем ПОД ТЕМ ЖЕ локом, что и запись.
-                //
-                // Раньше это было отдельным lock (_sync) после записи: два
-                // параллельных сохранения могли лечь на диск в одном порядке,
-                // а в память — в обратном. UI показывал A, после перезапуска
-                // читалось B, и ошибки в журнале не было ни одной.
+                // Обновляем память до освобождения семафора, в порядке записей на диск.
                 lock (_sync)
                 {
                     _current = copy;
                 }
             }
-
-            return Task.CompletedTask;
+            finally { _io.Release(); }
         }
 
         private static SettingsDto CreateDefaults()

@@ -265,7 +265,7 @@
     var dur = track.durationText || fmtTime(track.durationSeconds);
 
     return '<div class="track' + (isPlaying ? ' is-playing' : '') +
-      (track.isRestricted ? ' is-restricted' : '') + '"' +
+      (track.isRestricted || !track.fileId ? ' is-restricted' : '') + '" data-action="play"' +
       ' data-file-id="' + esc(track.fileId) + '"' +
       ' data-list="' + esc(token) + '" data-index="' + i + '"' +
       ' tabindex="' + (i === 0 ? '0' : '-1') + '">' +
@@ -274,7 +274,7 @@
       coverHtml(track.coverUrl, 'cover--track', track.album || track.title) +
       '<div class="track__main" data-action="play">' +
       '<div class="track__title">' + esc(track.title || '') + ' ' + hq + cached + '</div>' +
-      '<div class="track__sub">' + artist + album + '</div>' +
+      '<div class="track__sub">' + (track.isRestricted || !track.fileId ? esc(T('track.unavailable')) + ' · ' : '') + artist + album + '</div>' +
       '</div>' +
       '<span class="track__dur">' + esc(dur) + '</span>' +
       '<div class="track__actions">' +
@@ -373,7 +373,7 @@
       var emptyHint = T('genre.empty.' + g.tab, T('empty.hint'));
       body = listStateHtml(g, T('empty.title'), emptyHint, I.empty, 'retry-genre');
     } else if (g.tab === 'tracks') {
-      body = trackList(g.items);
+      body = (g.fromPlaylists ? '<p class="muted">' + esc(T('genre.fromPlaylists')) + '</p>' : '') + trackList(g.items);
     } else if (g.tab === 'albums' || g.tab === 'playlists') {
       body = '<div class="grid grid--cards">';
       for (var a = 0; a < g.items.length; a++) {
@@ -425,6 +425,7 @@
     var meta = p.meta || {};
     var cover = meta.coverUrlBig || meta.coverUrl;
 
+    var disabled = !p.items.length || p.loading || p.collecting ? ' disabled' : '';
     var head = '<div class="hero">' +
       coverHtml(cover, 'cover--hero', meta.name, I.album) +
       '<div class="hero__meta">' +
@@ -432,11 +433,11 @@
       '<h1 class="hero__title">' + esc(meta.name || '') + '</h1>' +
       '<div class="hero__sub">' +
       (meta.ownerName ? esc(meta.ownerName) + ' · ' : '') +
-      esc(plural(meta.trackCount || p.items.length)) +
+      esc(p.collecting || (!p.items.length && p.loading) ? T('list.loading') : p.loadError && !p.items.length ? '' : plural(p.hasMore ? Math.max(meta.trackCount || 0, p.items.length) : p.items.length)) +
       '</div>' +
       '<div class="row">' +
-      '<button class="btn btn--primary" data-action="play-all">' + I.play + esc(T('playlist.playAll')) + '</button>' +
-      '<button class="btn" data-action="download-all">' + I.download + esc(T('playlist.downloadAll')) + '</button>' +
+      '<button class="btn btn--primary" data-action="play-all"' + disabled + '>' + I.play + esc(T('playlist.playAll')) + '</button>' +
+      '<button class="btn" data-action="download-all"' + disabled + '>' + I.download + esc(T('playlist.downloadAll')) + '</button>' +
       (safeUrl(meta.pageUrl) ? '<button class="btn btn--ghost" data-action="open-url" data-url="' +
         safeUrl(meta.pageUrl) + '">' + I.external + esc(T('playlist.openWeb')) + '</button>' : '') +
       '</div></div></div>';
@@ -477,7 +478,10 @@
     else if (!a.items.length) body = listStateHtml(a, T('empty.title'), T('artist.empty'), I.empty, 'retry-artist');
     else body = trackList(a.items);
 
-    return '<section class="view">' + backRow() + head + body + '</section>';
+    var more = a.hasMore ? '<div class="row" style="justify-content:center;margin-top:22px">' +
+      '<button class="btn" data-action="load-more"' + (a.loading ? ' disabled' : '') + '>' +
+      esc(a.loading ? T('list.loading') : T('list.more')) + '</button></div>' : '';
+    return '<section class="view">' + backRow() + head + body + more + '</section>';
   }
 
   function renderSearch() {
@@ -492,7 +496,9 @@
     }
 
     var localBlock;
-    if (s.local.length) {
+    if (s.localError) localBlock = errorHtml(s.localError, 'retry-search');
+    else if (s.busy) localBlock = skeletonRows(2);
+    else if (s.local.length) {
       localBlock = trackList(s.local);
     } else {
       localBlock = emptyHtml(T('search.local.empty'), '', I.note);
@@ -510,7 +516,7 @@
         '<p class="muted" style="margin:14px 0 0;font-size:12px">' +
         esc(T('search.note')) + '</p>';
     } else {
-      remoteBlock = emptyHtml(T('search.empty'), '', I.empty);
+      remoteBlock = listStateHtml(s, T('search.empty'), '', I.empty, 'retry-search');
     }
 
     // mail.ru иногда уводит запрос на страницу артиста — это не ошибка,
@@ -563,8 +569,8 @@
     var body;
     if (l.loading && !l.items.length) body = skeletonRows(10);
     else if (!l.items.length) {
-      body = emptyHtml(T('library.empty'),
-        l.filter === 'downloaded' ? T('library.empty.downloaded') : T('library.empty.hint'), I.heart);
+      body = listStateHtml(l, T('library.empty'),
+        l.filter === 'downloaded' ? T('library.empty.downloaded') : T('library.empty.hint'), I.heart, 'retry-library');
     } else body = trackList(l.items);
 
     return '<section class="view">' + head + chips + body + '</section>';
@@ -579,7 +585,7 @@
     var body;
     if (p.loading && !p.items.length) body = skeletonCards(6);
     else if (!p.items.length) {
-      body = emptyHtml(T('playlists.empty'), T('playlists.empty.hint'), I.note);
+      body = listStateHtml(p, T('playlists.empty'), T('playlists.empty.hint'), I.note, 'retry-playlists');
     } else {
       body = '<div class="grid grid--playlists">';
       for (var i = 0; i < p.items.length; i++) {
@@ -602,8 +608,10 @@
 
     var head = '<div class="view-head">' +
       '<div><h1>' + esc(meta.name || '') + '</h1>' +
-      '<p>' + esc(plural(meta.trackCount || p.items.length)) + '</p></div>' +
+      '<p>' + esc(p.loading ? T('list.loading') : plural(p.items.length)) + '</p></div>' +
       '<div class="row">' +
+      (p.items.length ? '<button class="btn btn--primary" data-action="play-all">' + I.play + esc(T('playlist.playAll')) + '</button>' +
+        '<button class="btn" data-action="download-all">' + I.download + esc(T('playlist.downloadAll')) + '</button>' : '') +
       '<button class="btn btn--ghost btn--sm" data-action="playlist-rename" data-id="' + esc(meta.id || p.id) + '">' +
       I.edit + esc(T('playlists.rename')) + '</button>' +
       '<button class="btn btn--danger btn--sm" data-action="playlist-delete" data-id="' + esc(meta.id || p.id) + '">' +
@@ -612,7 +620,7 @@
 
     var body;
     if (p.loading && !p.items.length) body = skeletonRows(8);
-    else if (!p.items.length) body = emptyHtml(T('playlists.tracks.empty'), T('playlists.tracks.empty.hint'), I.note);
+    else if (!p.items.length) body = listStateHtml(p, T('playlists.tracks.empty'), T('playlists.tracks.empty.hint'), I.note, 'retry-local');
     else body = trackList(p.items);
 
     return '<section class="view">' + backRow() + head + body + '</section>';
@@ -715,7 +723,7 @@
     }
     limitSelect += '</select>';
 
-    var parallels = [1, 2, 3, 4];
+    var parallels = [1, 2, 3, 4, 5, 6, 7, 8];
     var currentParallels = Number(s.maxParallelDownloads) || 2;
     var parallelSelect = '<select class="input" data-change="setting" data-field="maxParallelDownloads" aria-label="' +
       esc(T('settings.parallel')) + '">';
@@ -729,28 +737,22 @@
     // Если папка не выбрана, показываем РЕАЛЬНЫЙ путь по умолчанию, а не
     // слова «папка по умолчанию»: человек должен видеть, куда упадут файлы,
     // не открывая проводник наугад. Путь приходит из app.info (downloadDir).
-    var defaultDir = (data.appInfo && data.appInfo.downloadDir) || '';
+    var defaultDir = (data.appInfo && data.appInfo.defaultDownloadDir) || '';
     var dirValue = s.downloadDir
       ? s.downloadDir
       : (defaultDir || T('settings.dir.default'));
 
-    // Лимит кэша уже собран выше (limits) — здесь только папка.
-
-    // На Android выбор папки и «показать в проводнике» невозможны:
-    // скачанное лежит во внутренней памяти приложения. Кнопки, которые
-    // гарантированно выдают ошибку, лучше не показывать вовсе — вместо них
-    // честная подпись, где лежат файлы.
-    var isAndroid = data.appInfo && data.appInfo.platform === 'android';
-
-    var dirControl = isAndroid
-      ? '<div class="row" style="justify-content:flex-end">' +
-          '<input class="input" readonly value="' + esc(dirValue) + '" style="min-width:220px">' +
-        '</div>'
-      : '<div class="row" style="justify-content:flex-end">' +
-          '<input class="input" readonly value="' + esc(dirValue) + '" style="min-width:220px">' +
-          '<button class="btn btn--sm" data-action="pick-folder">' + I.folder + esc(T('settings.pick')) + '</button>' +
-          '<button class="btn btn--sm" data-action="reveal-folder">' + esc(T('settings.reveal')) + '</button>' +
-        '</div>';
+    var picker = data.appInfo && data.appInfo.usesDocumentPicker;
+    if (picker && s.downloadDir) {
+      try { dirValue = decodeURIComponent(s.downloadDir.split('/tree/').pop()).replace(/^primary:/, ''); }
+      catch (e) { dirValue = s.downloadDir; }
+    }
+    if (picker && !s.downloadDir && !defaultDir) dirValue = T('settings.dir.private');
+    var dirControl = '<div class="row export-folder">' +
+      '<span dir="auto">' + esc(dirValue) + '</span>' +
+      '<button class="btn btn--sm" data-action="pick-folder">' + I.folder + esc(T('settings.pick')) + '</button>' +
+      (s.downloadDir ? '<button class="btn btn--sm" data-action="default-folder">' + esc(T('settings.dir.default')) + '</button>' : '') +
+      (picker ? '' : '<button class="btn btn--sm" data-action="reveal-folder">' + esc(T('settings.reveal')) + '</button>') + '</div>';
 
     var toggle = function (field, on, label) {
       return '<button class="switch" role="switch" aria-checked="' + (on ? 'true' : 'false') +
@@ -798,7 +800,7 @@
         '<span class="eq__cap"><span>' + esc(hzLabel) + '</span>' +
         '<span data-eq-db="' + bi + '">' + (gainVal > 0 ? '+' : '') + gainVal + '</span></span>' +
         '<input class="range eq__range" type="range" min="-12" max="12" step="1" value="' + gainVal +
-        '" data-input="eq-band" data-band="' + bi + '" aria-label="' + esc(hzLabel) + '">' +
+        '" style="--val:' + ((gainVal + 12) * 100 / 24) + '%" data-input="eq-band" data-band="' + bi + '" aria-label="' + esc(hzLabel) + '">' +
         '</label>';
     }
 
@@ -815,7 +817,7 @@
       '<div class="row eq__preamp" style="align-items:center;gap:10px">' +
       '<span class="faint" style="min-width:96px">' + esc(T('settings.eq.preamp')) + '</span>' +
       '<input class="range" type="range" min="-12" max="12" step="1" value="' + preampVal +
-      '" data-input="eq-preamp" aria-label="' + esc(T('settings.eq.preamp')) + '" style="flex:1 1 120px;min-width:120px">' +
+      '" data-input="eq-preamp" aria-label="' + esc(T('settings.eq.preamp')) + '" style="flex:1 1 120px;min-width:120px;--val:' + ((preampVal + 12) * 100 / 24) + '%">' +
       '<button class="btn btn--sm" data-action="eq-reset">' + esc(T('settings.eq.reset')) + '</button>' +
       '</div>' +
       '</div>';
@@ -850,7 +852,7 @@
       eqPanel +
 
       '<div class="panel"><h2 class="panel__title">' + esc(T('settings.downloads')) + '</h2>' +
-      settingField(T('settings.dir'), T('settings.dir.hint'), dirControl) +
+      settingField(T('settings.dir'), T(picker ? 'settings.dir.picker' : 'settings.dir.hint'), dirControl) +
       settingField(T('settings.organize'), T('settings.organize.hint'),
         toggle('organizeByArtist', !!s.organizeByArtist, T('settings.organize'))) +
       settingField(T('settings.parallel'), '', parallelSelect) +
@@ -942,7 +944,8 @@
   // Ключ элемента для восстановления фокуса после перерисовки.
   function elementKey(el) {
     var d = el.dataset || {};
-    return [d.action || '', d.index || '', d.keyword || '', d.field || '',
+    var row = el.closest('.track');
+    return [el.tagName, row ? row.dataset.fileId : '', d.id || '', d.action || '', d.index || '', d.keyword || '', d.field || '',
       d.q || '', d.tab || '', d.filter || ''].join('|');
   }
 
@@ -989,7 +992,7 @@
           ? fmtBytes(d.receivedBytes) + ' / ' + fmtBytes(d.totalBytes) +
             (d.bytesPerSecond ? ' · ' + fmtSpeed(d.bytesPerSecond) : '')
           : (d.state === 'failed'
-            ? (d.errorMessage || T('error.' + (d.errorCode || 'unknown'), T('error.unknown')))
+            ? T('error.' + (d.errorCode || 'unknown'), T('error.unknown'))
             : T('downloads.state.' + d.state));
       }
       rows[r].classList.toggle('is-done', d.state === 'done');
@@ -1179,7 +1182,7 @@
       return;
     }
 
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && e.target === row) {
       e.preventDefault();
       var btn = row.querySelector('[data-action="play"]');
       if (btn) btn.click();

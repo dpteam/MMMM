@@ -71,7 +71,7 @@ namespace MMMM.Core
             _downloads = new DownloadManager(
                 _cache,
                 AppPaths.DownloadsDir,
-                () => _settings.Current);
+                () => _settings.Current, host as IExportProvider);
 
             // Кэш чистится по лимиту из настроек, но сохранённые треки
             // не удаляются: библиотека важнее свободного места.
@@ -95,6 +95,7 @@ namespace MMMM.Core
 
         public async Task StopAsync(CancellationToken ct)
         {
+            _downloads.Stop();
             try
             {
                 await _server.StopAsync().ConfigureAwait(false);

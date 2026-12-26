@@ -24,10 +24,15 @@
   var repeat = 'off';
 
   var loadToken = 0;
+  // Какому loadToken принадлежит текущий audio.src. 0 — источника нет:
+  // запоздавшие error/timeupdate от старого src не должны трогать новый трек.
+  var srcToken = 0;
   var failStreak = 0;
+  var restrictedSkips = 0;
+  var currentAuto = false;
   var seeking = false;
   var pendingAutoplay = false;
-  var errorHandledFor = '';
+  var errorHandledFor = 0;
 
   var T = function (key, fallback) { return fallback != null ? fallback : key; };
   var toast = function () {};
@@ -60,7 +65,28 @@
     el.style.setProperty('--val', p.toFixed(2) + '%');
   }
 
-  function setPlayingUI(playing) {
+  /* Эквалайзер живёт в AudioContext, который создан до первого клика и
+     стартует «спящим». Будим его синхронно внутри жеста (клик, кнопка,
+     выбор трека), не полагаясь на событие play: оно приходит уже после
+     жеста, и на Android WebView resume() оттуда может не сработать. */
+  function resumeEqualizer() {
+    if (global.Equalizer && typeof global.Equalizer.resume === 'function') {
+      try { global.Equalizer.resume(); } catch (e) { /* звук важнее эквалайзера */ }
+    }
+  }
+
+  /* Остановить звук и отцепить старый источник. Нужно ДО await mediaUrl:
+     пока мост отвечает, старый трек не должен играть и присылать события. */
+  function stopSource() {
+    srcToken = 0;
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch (e) { /* ничего не поделать */ }
+  }
+
+  function setPlayingUI(playing, stopped) {
     if (els.player) els.player.classList.toggle('is-playing', !!playing);
     if (els.play) {
       els.play.setAttribute('aria-label', playing ? T('track.pause') : T('track.play'));
@@ -84,7 +110,7 @@
     // этого нельзя.
     try {
       if (global.api && typeof api.setPlaying === 'function') {
-        var cur = currentTrack;
+        var cur = stopped ? null : currentTrack;
 
         api.setPlaying(!!playing, {
           title: cur ? (cur.title || '') : '',
@@ -128,20 +154,24 @@
 
   function setQueue(tracks, startIndex) {
     queue = (tracks || []).slice();
-    index = typeof startIndex === 'number' && startIndex >= 0 && startIndex < queue.length
-      ? startIndex : 0;
+    index = Number.isInteger(startIndex) && startIndex >= 0 && startIndex < queue.length
+      ? startIndex : (queue.length ? 0 : -1);
     failStreak = 0;
+    restrictedSkips = 0;
+    pendingAutoplay = false;
     buildShuffle();
     syncQueueState();
     if (queue.length) {
-      load(queue[index]);
+      load(queue[index], false, false);
     } else {
+      currentTrack = null;
+      renderNow(null);
       stop();
     }
   }
 
-  function goTo(i) {
-    if (i < 0 || i >= queue.length) return;
+  function goTo(i, auto, chain) {
+    if (!Number.isInteger(i) || i < 0 || i >= queue.length) return;
     index = i;
 
     // Синхронизируем позицию в перемешанном порядке.
@@ -155,7 +185,7 @@
     }
 
     syncQueueState();
-    load(queue[index]);
+    load(queue[index], !!auto, !!chain);
   }
 
   /* -------------------------------------------------------------------
@@ -221,12 +251,37 @@
     return '';
   }
 
-  async function load(track) {
+  async function load(track, auto, chain) {
     var token = ++loadToken;
     currentTrack = track;
-    errorHandledFor = '';
+    currentAuto = !!auto;
+    errorHandledFor = 0;
+    pendingAutoplay = false;
+
+    // Ручной выбор трека (клик в списке, кнопка next/prev) начинает новую
+    // цепочку: счётчики прошлых ошибок к нему не относятся. Цепочка skip
+    // (chain) и автопереход сохраняют failStreak/restrictedSkips.
+    if (!auto && !chain) {
+      failStreak = 0;
+      restrictedSkips = 0;
+    }
+
+    // Не показываем в шторке каждую пропущенную строку длинной очереди.
+    if (!demoMode && track && (track.isRestricted || !track.fileId)) {
+      skipRestricted(token);
+      return;
+    }
     renderNow(track);
+    AppState.set({ playing: false });
     setPlayingUI(false);
+
+    // Жест пользователя жив только здесь, до первого await: будим
+    // AudioContext синхронно, пока браузер ещё считает это жестом.
+    resumeEqualizer();
+
+    // Старый трек глушим сразу, не дожидаясь ответа моста: иначе он
+    // продолжает играть и присылать ended/error, пока грузится новый.
+    stopSource();
 
     if (!track) return;
 
@@ -238,14 +293,6 @@
       return;
     }
 
-    if (track.isRestricted) {
-      // Ограниченный трек не просим у сервера вовсе: это лишний запрос
-      // и лишний тост. Один раз сказали — идём дальше.
-      if (failStreak === 0) toast(T('track.restricted'), 'warn');
-      skipAfterError();
-      return;
-    }
-
     try {
       var res = await api.mediaUrl(track.fileId);
       if (token !== loadToken) return;
@@ -254,28 +301,67 @@
       if (!url) throw { code: 'not_found', message: '' };
 
       audio.src = url;
+      srcToken = token;
       audio.load();
 
       try {
         await audio.play();
       } catch (err) {
         if (token !== loadToken) return;
-        if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        // Событие error уже обработало этот же сбой — не пропускаем дважды.
+        if (errorHandledFor === token) return;
+        if (err && err.name === 'NotAllowedError') {
           // Автоплей запрещён политикой WebView — не падаем, просим нажать play.
           pendingAutoplay = true;
           toast(T('player.autoplayBlocked'), 'warn');
           return;
         }
-        throw err;
+        if (err && err.name === 'AbortError') {
+          // Это не запрет автозапуска: так play() отменяется при нашем же
+          // pause()/переключении трека. Молчим и не сбиваем состояние.
+          return;
+        }
+        failLoad(token, err);
+        return;
       }
+      if (token !== loadToken) return;
       pendingAutoplay = false;
+      resumeEqualizer();
     } catch (e) {
       if (token !== loadToken) return;
-      var code = (e && e.code) || 'unknown';
-      // При серии одинаковых ошибок не сыпем одинаковыми тостами.
-      if (failStreak === 0) toast(T('error.' + code, T('error.unknown')), 'error');
-      skipAfterError();
+      failLoad(token, e);
     }
+  }
+
+  function failLoad(token, e) {
+    if (token !== loadToken) return;
+    if (errorHandledFor === token) return;
+    errorHandledFor = token;
+
+    var code = (e && typeof e.code === 'string' && e.code) ? e.code : '';
+    if (!code) code = (e && e.name === 'NotSupportedError') ? 'unavailable' : 'unknown';
+
+    // При серии одинаковых ошибок не сыпем одинаковыми тостами.
+    if (failStreak === 0) toast(T('error.' + code, T('error.unknown')), 'error');
+    skipAfterError();
+  }
+
+  /// Ограниченный трек — не ошибка сети: просто переходим дальше, не
+  /// тратя лимит failStreak. Но если вся очередь из ограниченных, после
+  /// полного круга останавливаемся, а не крутимся вечно.
+  function skipRestricted(token) {
+    if (token !== loadToken) return;
+    restrictedSkips++;
+    if (restrictedSkips === 1) toast(T('track.restricted'), 'warn');
+    if (queue.length <= 1 || restrictedSkips >= queue.length) {
+      restrictedSkips = 0;
+      stop();
+      return;
+    }
+    // Предотвращаем переполнение стека при длинной цепочке пропусков.
+    if (queue.length > 100) {
+      Promise.resolve().then(function () { if (token === loadToken) next(currentAuto, true, true); });
+    } else next(currentAuto, true, true);
   }
 
   /* Один битый трек не должен останавливать очередь, но и перебор всех
@@ -292,21 +378,62 @@
       stop();
       return;
     }
-    next(true);
+    next(currentAuto, true, true);
   }
 
   function stop() {
-    try {
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-    } catch (e) { /* ничего не поделать */ }
-    setPlayingUI(false);
+    // Увеличиваем токен: ответ mediaUrl для остановленного трека не должен
+    // запустить его после stop().
+    loadToken++;
+    pendingAutoplay = false;
+    errorHandledFor = 0;
+    restrictedSkips = 0;
+    stopSource();
+    if (currentTrack && (currentTrack.isRestricted || !currentTrack.fileId)) {
+      var playable = queue.findIndex(function (t) { return t && !t.isRestricted && t.fileId; });
+      index = playable;
+      currentTrack = queue[playable] || null;
+      syncQueueState();
+      renderNow(currentTrack);
+    }
+    AppState.set({ playing: false });
+    setPlayingUI(false, true);
   }
 
   /* -------------------------------------------------------------------
      Управление
      ------------------------------------------------------------------- */
+
+  /* Запуск/докрутка уже загруженного источника по жесту. Все отказы
+     разбираем по имени: AbortError — не ошибка (нас прервали), NotAllowed —
+     автозапуск заблокирован, NotSupported — битый источник/404. */
+  function playWithFeedback() {
+    var token = loadToken;
+    resumeEqualizer();
+    return audio.play().then(function () {
+      if (token !== loadToken) return;
+      pendingAutoplay = false;
+      resumeEqualizer();
+    }).catch(function (e) {
+      if (token !== loadToken) return;
+      var name = e && e.name;
+      if (name === 'AbortError') return;
+      if (name === 'NotAllowedError') {
+        pendingAutoplay = true;
+        toast(T('player.autoplayBlocked'), 'warn');
+        return;
+      }
+      if (name === 'NotSupportedError') {
+        if (!currentTrack) return;
+        if (errorHandledFor === token) return;
+        errorHandledFor = token;
+        toast(T('player.unavailable'), 'error');
+        skipAfterError();
+        return;
+      }
+      toast(T('player.autoplayBlocked'), 'warn');
+    });
+  }
 
   function toggle() {
     if (!currentTrack) {
@@ -319,52 +446,48 @@
       setPlayingUI(nextState);
       return;
     }
+
+    // Будим эквалайзер прямо в жесте: обработчик play сработает уже вне
+    // пользовательского активационного окна.
+    resumeEqualizer();
+
+    // После stop() источника нет: audio.play() отклонится с
+    // NotSupportedError, и пользователь увидит «Автозапуск запрещён» —
+    // хотя нажал play. Правильно — перезагрузить текущий трек.
+    var hasSource = !!(audio.src || audio.currentSrc);
+
     if (pendingAutoplay) {
       pendingAutoplay = false;
-      audio.play().catch(function () {
-        toast(T('player.autoplayBlocked'), 'warn');
-      });
+      if (!hasSource) {
+        load(currentTrack, false, false);
+        return;
+      }
+      playWithFeedback();
       return;
     }
     if (audio.paused) {
-      // После stop() источника нет: audio.play() отклонится с
-      // NotSupportedError, и пользователь увидит «Автозапуск запрещён» —
-      // хотя нажал play. Правильно — перезагрузить текущий трек.
-      var hasSource = audio.src || audio.currentSrc;
-
       if (!hasSource) {
-        load(currentTrack);
+        load(currentTrack, false, false);
         return;
       }
-
-      audio.play().catch(function (e) {
-        // NotSupportedError — это не блокировка автоплея, а битый источник.
-        // Честнее сказать «трек недоступен» и перейти дальше.
-        if (e && e.name === 'NotSupportedError') {
-          toast(T('player.unavailable'), 'error');
-          skipAfterError();
-          return;
-        }
-
-        toast(T('player.autoplayBlocked'), 'warn');
-      });
+      playWithFeedback();
     } else {
       audio.pause();
     }
   }
 
-  function next(auto) {
+  /* force — пропустить ветку repeat=one (после ошибки/ограниченного трека),
+     chain — продолжение цепочки skip, не сбрасывать её счётчики. */
+  function next(auto, force, chain) {
     if (!queue.length) return;
 
-    if (auto && repeat === 'one') {
+    if (auto && repeat === 'one' && !force) {
       // Повтор одного трека НЕ должен применяться к треку, который только
       // что упал: он упадёт снова, и плеер замолчит навсегда — ни следующего
       // трека, ни остановки с сообщением. При ошибке идём обычным путём.
-      if (failStreak > 0) {
-        // падаем ниже, к обычному переходу
-      } else {
+      if (failStreak === 0 && restrictedSkips === 0) {
         audio.currentTime = 0;
-        audio.play().catch(function () {});
+        playWithFeedback();
         return;
       }
     }
@@ -395,7 +518,7 @@
       }
     }
 
-    goTo(target);
+    goTo(target, !!auto, !!chain);
   }
 
   function prev() {
@@ -421,7 +544,7 @@
       if (target < 0) target = queue.length - 1;
     }
 
-    goTo(target);
+    goTo(target, false, false);
   }
 
   function seekRatio(ratio) {
@@ -544,18 +667,18 @@
     var track = currentTrack;
     if (!track || !track.fileId || downloadBusy) return;
 
-    if (track.isCached) {
-      toast(T('toast.alreadyDownloaded'), 'info');
-      return;
-    }
     if (track.isRestricted) {
       toast(T('track.restricted'), 'warn');
       return;
     }
 
     downloadBusy = true;
+    var accepted = true;
     try {
-      if (!demoMode) await api.downloadEnqueue([track]);
+      if (!demoMode) {
+        var result = await api.downloadEnqueue([track]);
+        accepted = !!(result && result.accepted);
+      }
     } catch (e) {
       toast(T('error.' + ((e && e.code) || 'unknown'), T('error.unknown')), 'error');
       return;
@@ -563,9 +686,9 @@
       downloadBusy = false;
     }
 
-    // Галочку здесь не ставим: файла ещё нет. Она появится по download.done,
-    // иначе кнопка врала бы «скачано» всё время загрузки.
-    toast(T('toast.downloadQueued'), 'success');
+    // Повторный экспорт из кэша разрешён. Галочку зажигает download.done.
+    toast(accepted ? T('toast.downloadQueued') : T('toast.nothingToDownload'),
+      accepted ? 'success' : 'info');
   }
 
   function openCurrentMenu() {
@@ -594,7 +717,11 @@
       }
 
       var actions = {
-        play: function () { audio.play().catch(function () {}); },
+        play: function () {
+          if (!currentTrack) return;
+          resumeEqualizer();
+          if (audio.paused || pendingAutoplay) toggle();
+        },
         pause: function () { audio.pause(); },
         previoustrack: prev,
         nexttrack: function () { next(false); },
@@ -714,21 +841,32 @@
 
     /* --- события audio --- */
     audio.addEventListener('play', function () {
-      failStreak = 0;
+      // Запоздавшее событие от старого src или уже поставленного на паузу
+      // элемента не должно включать UI «играет» поверх нового трека.
+      if (srcToken !== loadToken || audio.paused) return;
+      pendingAutoplay = false;
       AppState.set({ playing: true });
       setPlayingUI(true);
+      resumeEqualizer();
+    });
 
-      // AudioContext создаётся до жеста и стартует «спящим». Play — как раз
-      // тот жест, после которого браузер разрешает звук.
-      if (global.Equalizer) global.Equalizer.resume();
+    // play приходит даже для ответа 404. Серия сбоев завершается только
+    // после начала фактического воспроизведения.
+    audio.addEventListener('playing', function () {
+      if (srcToken !== loadToken || audio.paused) return;
+      failStreak = 0;
+      restrictedSkips = 0;
     });
 
     audio.addEventListener('pause', function () {
+      // Если новый трек уже успел стартовать, старое pause-событие не наше.
+      if (srcToken !== loadToken || !audio.paused) return;
       AppState.set({ playing: false });
       setPlayingUI(false);
     });
 
     audio.addEventListener('timeupdate', function () {
+      if (srcToken !== loadToken) return;
       if (seeking) return;
       var dur = audio.duration;
       if (!dur || !isFinite(dur)) return;
@@ -739,18 +877,28 @@
     });
 
     audio.addEventListener('loadedmetadata', function () {
+      if (srcToken !== loadToken) return;
       if (audio.duration && isFinite(audio.duration)) {
         els.dur.textContent = fmtTime(audio.duration);
       }
     });
 
-    audio.addEventListener('ended', function () { next(true); });
+    audio.addEventListener('ended', function () {
+      if (srcToken !== loadToken) return;
+      next(true, false, false);
+    });
 
     audio.addEventListener('error', function () {
       if (!currentTrack) return;
-      if (errorHandledFor === currentTrack.fileId) return;
-      errorHandledFor = currentTrack.fileId;
-      toast(T('player.unavailable'), 'error');
+      // Ошибка старого источника (после переключения/stop) не должна
+      // пропускать новый трек: обрабатываем только текущий src.
+      if (srcToken !== loadToken) return;
+      // Пустой/сброшенный элемент (removeAttribute('src') + load()) в
+      // некоторых WebView тоже шлёт error, но без MediaError — это не сбой.
+      if (!audio.error) return;
+      if (errorHandledFor === loadToken) return;
+      errorHandledFor = loadToken;
+      if (!failStreak) toast(T('player.unavailable'), 'error');
       skipAfterError();
     });
 
@@ -772,7 +920,7 @@
         if (queue[i] && queue[i].fileId === track.fileId) { at = i; break; }
       }
       if (at >= 0) {
-        goTo(at);
+        goTo(at, false, false);
       } else {
         setQueue([track], 0);
       }

@@ -48,6 +48,7 @@ namespace MMMM.Core.Models
         /// в UI показывать серым и не пытаться открыть поток.
         /// </summary>
         public bool IsRestricted;
+        internal bool MissingMetadata;
 
         /// <summary>Обложка 154×154 или около. Может быть пустой.</summary>
         public string CoverUrl = "";
@@ -91,7 +92,12 @@ namespace MMMM.Core.Models
         /// <summary>Стабильный ключ для дедупликации и кэша. Пустой FileId — невалидный трек.</summary>
         public bool IsValid
         {
-            get { return FileId != null && FileId.Length == 32; }
+            get
+            {
+                if (FileId?.Length != 32) return false;
+                foreach (char c in FileId) if (!Uri.IsHexDigit(c)) return false;
+                return true;
+            }
         }
     }
 

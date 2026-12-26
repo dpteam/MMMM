@@ -146,7 +146,7 @@ namespace MMMM.Droid
         {
             string name = action == ActionToggle ? "toggle"
                 : action == ActionNext ? "next"
-                : "prev";
+                : action == ActionPrev ? "prev" : action;
 
             Action<string> handler = Command;
             if (handler == null)
@@ -347,12 +347,12 @@ namespace MMMM.Droid
 
             public override void OnPlay()
             {
-                _service.Raise(ActionToggle);
+                _service.Raise("play");
             }
 
             public override void OnPause()
             {
-                _service.Raise(ActionToggle);
+                _service.Raise("pause");
             }
 
             public override void OnSkipToNext()
@@ -441,7 +441,7 @@ namespace MMMM.Droid
             // проекта — 24. На Android 7 вызов бросал NoSuchMethodError,
             // EnsureForeground ловил его и оставлял _foreground = false:
             // медиа-уведомления не было вообще, ни кнопок, ни шторки.
-            Notification.Builder builder = Build.VERSION.SdkInt >= BuildVersionCodes.O
+            Notification.Builder builder = OperatingSystem.IsAndroidVersionAtLeast(26)
                 ? new Notification.Builder(this, ChannelId)
                 : new Notification.Builder(this).SetPriority((int)NotificationPriority.Low);
 
@@ -552,6 +552,9 @@ namespace MMMM.Droid
         public override void OnDestroy()
         {
             if (ReferenceEquals(_instance, this)) _instance = null;
+            Interlocked.Increment(ref _version);
+            _foreground = false;
+            StopForeground(StopForegroundFlags.Remove);
 
             try
             {
