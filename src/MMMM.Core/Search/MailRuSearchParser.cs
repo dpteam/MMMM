@@ -25,14 +25,11 @@ namespace MMMM.Core.Search
     public static class MailRuSearchParser
     {
         /// <summary>
-        /// Не жадная регулярка: блок заканчивается на первом «}&lt;/script&gt;»,
-        /// иначе один шаблон «съел» бы все треки страницы разом.
-        ///
-        /// Атрибуты вокруг class допускаются в любом порядке: разметка mail.ru
-        /// меняется чаще, чем смысл блока.
+        /// При обрезанном JSON закрывающий тег отделяет повреждённую запись
+        /// от следующего трека, даже если в первой записи нет закрывающей скобки.
         /// </summary>
         private static readonly Regex SongBlock = new Regex(
-            "<script[^>]*class=\"data-song\"[^>]*>\\s*(\\{.*?\\})\\s*</script>",
+            "<script\\b[^>]*\\sclass\\s*=\\s*[\"']data-song[\"'][^>]*>(.*?)</script\\s*>",
             RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled,
             TimeSpan.FromSeconds(3));
 
@@ -45,6 +42,8 @@ namespace MMMM.Core.Search
             try
             {
                 matches = SongBlock.Matches(html);
+                // Коллекция ленивая: таймаут возникает при перечислении.
+                _ = matches.Count;
             }
             catch (RegexMatchTimeoutException ex)
             {
@@ -61,9 +60,14 @@ namespace MMMM.Core.Search
 
             foreach (Match match in matches)
             {
-                string json = match.Groups[1].Value;
-                Track track;
+                // Содержимое блока до «</script>» и есть JSON: JsonDocument.Parse
+                // сам разбирает вложенные объекты. Границы задаёт регулярка, а не
+                // подсчёт скобок, поэтому один битый (обрезанный) блок не
+                // проглатывает следующие.
+                string json = match.Groups[1].Value.Trim();
+                if (json.Length == 0) continue;
 
+                Track track;
                 try
                 {
                     using (JsonDocument doc = JsonDocument.Parse(json))
@@ -93,11 +97,31 @@ namespace MMMM.Core.Search
             var track = new Track();
             if (el.ValueKind != JsonValueKind.Object) return track;
 
+            // Строго file, затем fileId — никакого вырезания hex из URL и строк:
+            // «bad.mp3?k2=…» с 32-символьной подписью не должно стать fileId.
             track.FileId = Str(el, "file");
+            if (!track.IsValid) track.FileId = Str(el, "fileId");
+
             track.TrackId = Long(el, "trackId");
             track.Title = Str(el, "name");
+
+            // «author» — историческое имя поля HTML-выдачи; если его нет
+            // (JSON-вариант) — автор в artist.name.
             track.Artist = Str(el, "author");
+            if (track.Artist.Length == 0)
+            {
+                JsonElement artist = Obj(el, "artist");
+                track.Artist = Str(artist, "name");
+            }
+
             track.DurationSeconds = Int(el, "durationInSeconds");
+            if (track.DurationSeconds == 0)
+            {
+                // Резерв: JSON-каталог держит длительность в duration.second.
+                JsonElement duration = Obj(el, "duration");
+                track.DurationSeconds = Int(duration, "second");
+            }
+
             track.UrlId = Str(el, "urlId");
             track.SizeBytes = Long(el, "size");
             track.IsHq = Bool(el, "isHQ") || Bool(el, "isHq");

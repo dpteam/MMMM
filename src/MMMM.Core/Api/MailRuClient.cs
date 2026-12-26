@@ -137,12 +137,12 @@ namespace MMMM.Core.Api
                 JsonElement data;
                 if (MailRuMapper.TryGet(root, "data", out data))
                     page.Items = MailRuMapper.ToArtists(data);
+                ReadExtra(MailRuMapper.Obj(root, "extra"), out page.Total, out page.NextOffset);
             }
 
-            // Источник не сообщает total вовсе (§3.3), поэтому -1 и конец
-            // определяется недобором страницы.
-            page.Total = -1;
-            page.NextOffset = NextOffsetFromCount(page.Items.Count, limit, offset);
+            // Сервер иногда продвигает курсор на большее число строк, чем выдаёт.
+            if (page.NextOffset < 0) page.NextOffset = NextOffsetFromCount(page.Items.Count, limit, offset);
+            if (page.Items.Count == 0 || page.NextOffset <= offset) page.NextOffset = -1;
 
             return page;
         }
@@ -437,8 +437,16 @@ namespace MMMM.Core.Api
             string url = BaseUrl + relativeUrl;
             string json = await _http.GetStringAsync(url, ct).ConfigureAwait(false);
 
-            if (!string.IsNullOrEmpty(json))
-                _cache.Set(cacheKey, json, ttl);
+            // Временная HTML-страница ошибки с HTTP 200 не должна занимать слот кэша.
+            using (JsonDocument doc = ParseDoc(json, relativeUrl))
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error) &&
+                    error.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(error.GetString()))
+                    throw new MusicApiException(BridgeContract.ErrorCodes.Parse, "Ошибка каталога: " + error.GetString());
+                if (root.ValueKind == JsonValueKind.Object || root.ValueKind == JsonValueKind.Array)
+                    _cache.Set(cacheKey, json, ttl);
+            }
 
             return json;
         }

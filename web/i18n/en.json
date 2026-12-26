@@ -46,6 +46,7 @@
   "track.cached": "Cached",
   "track.restricted": "This track is unavailable in the catalog",
   "track.unavailable": "Unavailable",
+  "playlists.removeTrack": "Remove from playlist",
   "settings.dir.private": "Private app folder",
   "settings.dir.picker": "Choose the shared Music folder or another folder on your device.",
   "error.export": "Could not save the file. Check the folder and retry the download.",

@@ -71,7 +71,7 @@ namespace MMMM.Core.Api
 
         private static HttpClient CreateClient()
         {
-            var client = new HttpClient();
+            var client = new HttpClient(new HttpClientHandler { UseCookies = false });
             // Таймаут ограничен, чтобы «зависший» сокет не держал кнопку в
             // состоянии «…» минутами. Истечение таймаута приходит как
             // TaskCanceledException с неотменённым токеном — ниже это "timeout".

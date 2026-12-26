@@ -53,13 +53,20 @@ namespace MMMM.Droid
             }
         }
 
+        // JavascriptInterface доступен документам WebView. Внешние ссылки открывает
+        // браузер через app.openUrl, внутри WebView разрешаем только свой документ.
+        public override bool ShouldOverrideUrlLoading(WebView view, IWebResourceRequest request)
+        {
+            return !string.Equals(request?.Url?.ToString(), MainActivity.VirtualHost + "/index.html", StringComparison.Ordinal);
+        }
+
         public override WebResourceResponse ShouldInterceptRequest(WebView view, IWebResourceRequest request)
         {
             try
             {
                 string url = request?.Url?.ToString() ?? "";
 
-                if (!url.StartsWith(MainActivity.VirtualHost, StringComparison.OrdinalIgnoreCase))
+                if (!url.StartsWith(MainActivity.VirtualHost + "/", StringComparison.OrdinalIgnoreCase))
                 {
                     // Не наш адрес — отдаём платформе. Сюда попадают запросы
                     // к локальному серверу музыки (127.0.0.1) и к mail.ru.
@@ -108,7 +115,8 @@ namespace MMMM.Droid
                     "OK",
                     new System.Collections.Generic.Dictionary<string, string>
                     {
-                        { "Cache-Control", "no-store" }
+                        { "Cache-Control", "no-store" },
+                        { "Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src http://127.0.0.1:*; frame-src 'none'; object-src 'none'; base-uri 'none'" }
                     },
                     stream);
             }

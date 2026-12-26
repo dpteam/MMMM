@@ -309,7 +309,7 @@ namespace MMMM.Core.Download
                 ct.ThrowIfCancellationRequested();
                 // Повторная проверка: тот же трек мог скачаться другим путём
                 // (локальный сервер, ручной импорт), пока задача ждала в очереди.
-                if (_cache.Contains(fileId, track.SizeBytes))
+                if (_cache.Contains(fileId, 0))
                 {
                     await ExportAndCompleteAsync(entry, ct).ConfigureAwait(false);
                     return;

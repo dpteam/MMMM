@@ -19,7 +19,7 @@ namespace MMMM.Desktop
     /// </summary>
     internal static class Program
     {
-        private const string MutexName = @"Global\MMMM-Desktop-SingleInstance";
+        private const string MutexName = @"Local\MMMM-Desktop-SingleInstance";
 
         [STAThread]
         private static int Main(string[] args)
@@ -167,16 +167,23 @@ namespace MMMM.Desktop
             {
                 using var current = Process.GetCurrentProcess();
 
-                foreach (Process p in Process.GetProcessesByName(current.ProcessName))
+                var processes = Process.GetProcessesByName(current.ProcessName);
+                try
                 {
-                    if (p.Id == current.Id) continue;
-
-                    IntPtr handle = FindWindowForProcess(p.Id);
-                    if (handle == IntPtr.Zero) continue;
-
-                    ShowWindow(handle, SwRestore);
-                    SetForegroundWindow(handle);
-                    return;
+                    foreach (Process p in processes)
+                    {
+                        if (p.Id == current.Id || p.SessionId != current.SessionId) continue;
+                        IntPtr handle = FindWindowForProcess(p.Id);
+                        if (handle == IntPtr.Zero) continue;
+                        // Видимость восстанавливает владелец формы, в том числе флаг Visible в WinForms.
+                        AllowSetForegroundWindow(p.Id);
+                        PostMessage(handle, MainForm.RestoreMessage, IntPtr.Zero, IntPtr.Zero);
+                        return;
+                    }
+                }
+                finally
+                {
+                    foreach (var process in processes) process.Dispose();
                 }
             }
             catch (Exception ex)
@@ -224,12 +231,10 @@ namespace MMMM.Desktop
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int length);
 
-        private const int SwRestore = 9;
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int processId);
 
         [DllImport("user32.dll")]
-        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
+        private static extern bool PostMessage(IntPtr hWnd, int message, IntPtr wParam, IntPtr lParam);
     }
 }

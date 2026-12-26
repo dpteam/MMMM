@@ -283,8 +283,9 @@
       (track.isSaved ? 'true' : 'false') + '">' + savedIcon + '</button>' +
       '<button class="icon-btn icon-btn--sm" data-action="download" aria-label="' +
       esc(T('track.download')) + '">' + I.download + '</button>' +
-      '<button class="icon-btn icon-btn--sm" data-action="addto" aria-label="' +
-      esc(T('track.more')) + '">' + I.plus + '</button>' +
+      (AppState.get().view === 'localPlaylist' && !global.bridge.isMock
+        ? '<button class="icon-btn icon-btn--sm" data-action="remove-local-track" aria-label="' + esc(T('playlists.removeTrack')) + '">' + I.trash + '</button>'
+        : '<button class="icon-btn icon-btn--sm" data-action="addto" aria-label="' + esc(T('track.more')) + '">' + I.plus + '</button>') +
       '</div>' +
       '<button class="icon-btn icon-btn--sm track__menu" data-action="track-menu" aria-label="' +
       esc(T('track.actions')) + '">' +

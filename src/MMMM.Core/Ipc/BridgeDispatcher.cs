@@ -267,7 +267,8 @@ namespace MMMM.Core.Ipc
                         .ConfigureAwait(false);
 
                     PageDto<TrackDto> dto = DtoMapper.ToDtoPage(page);
-                    if (offset == 0 && dto.Items.Count == 0 && !dto.HasMore && _catalog.GetGenres().Any(g => g.Keyword == keyword))
+                    if (offset == 0 && dto.Items.Count == 0 && !dto.HasMore &&
+                        _catalog.GetGenres().Any(g => string.Equals(g.Keyword, keyword, StringComparison.OrdinalIgnoreCase)))
                         dto = await GenreSelectionAsync(keyword, limit, ct).ConfigureAwait(false);
                     await EnrichAsync(dto.Items, ct).ConfigureAwait(false);
                     return dto;
@@ -434,7 +435,11 @@ namespace MMMM.Core.Ipc
 
                     List<Track> tracks = await _library.ListTracksAsync(filter, sort, ct).ConfigureAwait(false);
                     List<TrackDto> dto = DtoMapper.ToDtoList(tracks);
-                    await EnrichAsync(dto, ct).ConfigureAwait(false);
+                    foreach (var item in dto)
+                    {
+                        item.IsSaved = true;
+                        item.IsCached = _cache.Contains(item.FileId, 0);
+                    }
                     return dto;
                 }
 
@@ -770,7 +775,8 @@ namespace MMMM.Core.Ipc
             {
                 if (dto == null || dto.FileId == null) continue;
 
-                dto.IsCached = _cache.Contains(dto.FileId, dto.SizeBytes);
+                // Убедиться в наличии готового файла тем же способом, что и локальный сервер.
+                dto.IsCached = _cache.Contains(dto.FileId, 0);
                 dto.IsSaved = saved.Contains(dto.FileId);
             }
         }

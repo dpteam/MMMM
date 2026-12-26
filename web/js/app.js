@@ -1440,7 +1440,7 @@
       '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
   }
 
-  function showTrackMenu(track) {
+  function showTrackMenu(track, localId) {
     if (!track) return;
 
     var savedLabel = track.isSaved ? t('track.saved') : t('track.save');
@@ -1455,6 +1455,8 @@
       '<button class="modal__item" data-role="addto">' +
       '<span class="cover">+</span>' +
       '<span>' + UI.esc(t('track.more')) + '</span></button>' +
+      (localId ? '<button class="modal__item" data-role="remove"><span class="cover">−</span><span>' +
+        UI.esc(t('playlists.removeTrack')) + '</span></button>' : '') +
       '</div>';
 
     var modal = UI.openModal({
@@ -1471,7 +1473,16 @@
       if (role === 'save') toggleSave(track);
       else if (role === 'download') enqueueTrack(track);
       else if (role === 'addto') addToPlaylist(track);
+      else if (role === 'remove' && localId) removeFromPlaylist(localId, track);
     });
+  }
+
+  async function removeFromPlaylist(id, track) {
+    if (!await UI.confirm(t('playlists.removeTrack'), track.title || track.fileId, t('playlists.removeTrack'), true)) return;
+    try {
+      await api.localPlaylistRemoveTrack(id, track.fileId);
+      if (AppState.get().view === 'localPlaylist' && UI.data.localPlaylist.id === id) await openLocalPlaylist(id);
+    } catch (e) { UI.toast(errorText(e), 'error'); }
   }
 
   function I_heart() {
@@ -1922,7 +1933,13 @@
       'track-menu': function (ds, el) {
         var row = el.closest('.track');
         var list = UI.getList(row.getAttribute('data-list'));
-        showTrackMenu(list[Number(row.getAttribute('data-index'))]);
+        var id = !demo && AppState.get().view === 'localPlaylist' ? UI.data.localPlaylist.id : null;
+        showTrackMenu(list[Number(row.getAttribute('data-index'))], id);
+      },
+      'remove-local-track': function (ds, el) {
+        var row = el.closest('.track');
+        var track = UI.getList(row.dataset.list)[Number(row.dataset.index)];
+        if (track) removeFromPlaylist(UI.data.localPlaylist.id, track);
       },
       'open-genre': function (ds, el) {
         navigate('genre', {

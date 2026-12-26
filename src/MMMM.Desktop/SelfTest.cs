@@ -36,6 +36,7 @@ namespace MMMM.Desktop
             CheckGenres();
             CheckCache();
             CheckStorageAsync().GetAwaiter().GetResult();
+            CheckCatalogAsync().GetAwaiter().GetResult();
             CheckCultures();
             CheckWebViewRuntime();
             CheckServerAsync().GetAwaiter().GetResult();
@@ -98,43 +99,7 @@ namespace MMMM.Desktop
                     Report("метаданные трека", false, ex.Message);
                 }
 
-                // 3. Файл отдаётся по Range. Это главная проверка: если она
-                // зелёная, музыка точно заиграет.
-                try
-                {
-                    using (var client = new System.Net.Http.HttpClient())
-                    {
-                        client.Timeout = TimeSpan.FromSeconds(20);
-                        client.DefaultRequestHeaders.UserAgent.ParseAdd("MMMM/0.1");
-
-                        using (var req = new System.Net.Http.HttpRequestMessage(
-                            System.Net.Http.HttpMethod.Get,
-                            "https://moosic.my.mail.ru/file/" + fileId + ".mp3"))
-                        {
-                            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1023);
-
-                            using (System.Net.Http.HttpResponseMessage resp =
-                                await client.SendAsync(req, cts.Token).ConfigureAwait(false))
-                            {
-                                byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-
-                                bool ok = (int)resp.StatusCode == 206 && bytes.Length == 1024;
-                                string contentRange = resp.Content.Headers.ContentRange != null
-                                    ? resp.Content.Headers.ContentRange.ToString()
-                                    : "нет";
-
-                                Report("mp3 отдаётся по Range", ok,
-                                    ok ? ("206, 1024 байта, " + contentRange) : ((int)resp.StatusCode + ", " + bytes.Length + " байт"));
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Report("mp3 отдаётся по Range", false, ex.Message);
-                }
-
-                // 4. Поиск: HTML-парсер на живой странице.
+                // 3. Поиск: HTML-парсер на живой странице.
                 try
                 {
                     var search = new MMMM.Core.Search.SearchService(
@@ -305,6 +270,71 @@ namespace MMMM.Desktop
             });
         }
 
+        private static async Task CheckCatalogAsync()
+        {
+            var search = Core.Search.MailRuSearchParser.Parse("""
+                <script class="data-song" type="text/plain">{"file":"invalid"}</script>
+                <script class="data-song" type="text/plain">{"file":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","author":"A","name":"A &amp; B","album":{"name":"Set"}}</script>
+                <script class="data-song" type="text/plain">{"file":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","author":"A"}</script>
+                <script class="data-song" type="text/plain">{"file":"bad.mp3?k2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}</script>
+                <script class="data-song" type="text/plain">{"file":"truncated"</script>
+                <script class="data-song" type="text/plain">{"file":"cccccccccccccccccccccccccccccccc","name":"Second"}</script>
+                """);
+            Check("поиск: вложенные поля, повторы, повреждённый блок и ложный идентификатор", () =>
+                search.Count == 2 && search[0].Title == "A & B" && search[0].Album == "Set" && search[1].Title == "Second");
+            var ids = Core.Search.MailRuSearchParser.Parse("""
+                <script class="data-song" type="text/plain">{"file":"broken","fileId":"cccccccccccccccccccccccccccccccc","name":"Second"}</script>
+                <script class="data-song" type="text/plain">{"file":"1234567890123456789012345678901z"}</script>
+                """);
+            Check("поиск: только корректные идентификаторы", () => ids.Count == 1 && ids[0].FileId == new string('c', 32));
+
+            // Заполняем кэш зафиксированными формами ответов. HTTP не нужен.
+            var cache = new Core.Api.CatalogCache();
+            var api = new Core.Api.MailRuClient(new Core.Api.HttpJson(), cache, new Core.Api.GenreCatalog());
+            void Add(string key, string json) => cache.Set(key, json, TimeSpan.FromMinutes(12));
+            Add("tracks:lofi:50:0", """{"extra":{"total":0,"offset":50},"data":[]}""");
+            Add("artists:rock:50:4000", """{"extra":{"offset":4054},"data":[{"id":1,"name":"Artist"}]}""");
+            Add("albums:rock:50:0", """
+                {"extra":{"total":2,"offset":2},"data":[
+                  {"id":"21471135837","isAlbum":true,"artist":{"id":523,"name":"Artist"},"group":{"id":-3700643,"name":"Group"}},
+                  {"id":"21471135838","isAlbum":true,"group":{"name":{"full":"Legacy"}}}
+                ]}
+                """);
+            Add("playlists:lofi:50:0", """{"extra":{"total":1,"offset":1},"data":[{"id":"21471135837","name":"Test"}]}""");
+            Add("playlisttracks:21471135837:50:0", """
+                {"extra":{"total":3,"offset":3},"data":{"items":[
+                  {"fileId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Test","trackId":9999999999},
+                  {"fileId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Duplicate"},
+                  {"fileId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Restricted","isRestricted":true}
+                ]}}
+                """);
+            var root = System.IO.Directory.CreateTempSubdirectory("mmmm-fixtures-");
+            try
+            {
+                var library = new Core.Storage.LibraryStore(System.IO.Path.Combine(root.FullName, "library.json"),
+                    System.IO.Path.Combine(root.FullName, "playlists.json"));
+                var dispatcher = new Core.Ipc.BridgeDispatcher(api, null, library, new Core.Cache.MediaCache(root.FullName), null, null, null, null);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                var albums = await api.GetGenreAlbumsAsync("rock", 50, 0, timeout.Token);
+                var artists = await api.GetGenreArtistsAsync("rock", 50, 4000, timeout.Token);
+                Check("исполнители: следующий offset берётся из ответа", () => artists.HasMore && artists.NextOffset == 4054);
+                Check("исполнитель альбома и совместимость со старым форматом", () => albums.Items.Count == 2 &&
+                    albums.Items[0].OwnerId == 523 && albums.Items[0].OwnerName == "Artist" && albums.Items[1].OwnerName == "Legacy");
+                var reply = await dispatcher.HandleAsync("""{"id":"r1","cmd":"catalog.genre.tracks","keyword":"lofi"}""", timeout.Token);
+                using var doc = System.Text.Json.JsonDocument.Parse(reply);
+                var data = doc.RootElement.GetProperty("data");
+                var items = data.GetProperty("items");
+                Check("подборка жанра без дублей и ограниченных записей", () => data.GetProperty("fromPlaylists").GetBoolean()
+                    && items.GetArrayLength() == 1 && items[0].GetProperty("trackId").GetInt64() == 9999999999L);
+                var bad = await dispatcher.HandleAsync("""{"id":"r2","cmd":"playlist.tracks"}""", timeout.Token);
+                using var error = System.Text.Json.JsonDocument.Parse(bad);
+                Check("id запроса не используется вместо playlistId", () => error.RootElement.GetProperty("id").GetString() == "r2"
+                    && error.RootElement.GetProperty("error").GetProperty("code").GetString() == "bad_request");
+            }
+            catch (Exception ex) { Report("каталог", false, ex.Message); }
+            finally { root.Delete(true); }
+        }
+
         private static async Task CheckStorageAsync()
         {
             var root = System.IO.Directory.CreateTempSubdirectory("mmmm-storage-");
@@ -324,6 +354,23 @@ namespace MMMM.Desktop
                 await store.RemoveTrackAsync(song.FileId, ct);
                 var restored = await Store().GetPlaylistTracksAsync(playlist.Id, ct);
                 Check("плейлист независим от библиотеки", () => restored.Count == 1 && restored[0].Title == "Second" && restored[0].IsRestricted);
+
+                var retry = Store();
+                using (System.IO.File.Open(PathOf("library.json"), System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None))
+                {
+                    bool rejected = false;
+                    try { await retry.AddTrackAsync(song, ct); }
+                    catch (System.IO.IOException) { rejected = true; }
+                    Check("занятый файл не заменяется пустой библиотекой", () => rejected);
+                }
+                await retry.AddTrackAsync(song, ct);
+                var saved = await Store().ListTracksAsync("all", "added", ct);
+                Check("повтор после снятия блокировки сохраняет данные", () => saved.Count == 1 && saved[0].IsRestricted);
+
+                string longTitle = new string('曲', 200);
+                string fileName = Core.Storage.FileNameSanitizer.ForTrack("..", longTitle, song.FileId);
+                Check("длинное имя сохраняет id и помещается на Android", () => fileName.EndsWith("[" + song.FileId + "].mp3", StringComparison.Ordinal)
+                    && System.Text.Encoding.UTF8.GetByteCount(fileName) <= 255);
 
                 song.IsRestricted = false;
                 var cache = new Core.Cache.MediaCache(PathOf("cache"));
@@ -349,6 +396,16 @@ namespace MMMM.Desktop
                 Check("части учтены в статистике", () => cache.GetStats().TotalBytes == 2);
                 Check("очистка сохраняет активную часть", () => cache.Clear(new[] { second }) == 1 && cache.GetPartialSize(second) == 1);
                 Check("очистка не затрагивает экспорт", () => cache.Clear(Array.Empty<string>()) == 1 && System.IO.File.Exists(target));
+                var path = PathOf("settings.json");
+                var prefs = new Core.Storage.SettingsStore(path);
+                await prefs.SaveAsync(new Core.Ipc.SettingsDto { DownloadDir = "Folder", EqualizerEnabled = true }, ct);
+                using (System.IO.File.Open(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None))
+                    await prefs.LoadAsync(ct);
+                bool protectedSettings = false;
+                try { await prefs.SaveAsync(new Core.Ipc.SettingsDto(), ct); }
+                catch (UnauthorizedAccessException) { protectedSettings = true; }
+                await prefs.LoadAsync(ct);
+                Check("настройки переживают ошибку чтения", () => protectedSettings && prefs.Current.DownloadDir == "Folder" && prefs.Current.EqualizerEnabled);
             }
             catch (Exception ex) { Report("хранилище", false, ex.Message); }
             finally { root.Delete(true); }
@@ -360,10 +417,11 @@ namespace MMMM.Desktop
 
             MMMM.Core.Cache.MediaCache cache = null;
             MMMM.Core.Server.MediaServer server = null;
+            var root = System.IO.Directory.CreateTempSubdirectory("mmmm-range-");
 
             try
             {
-                cache = new MMMM.Core.Cache.MediaCache(MMMM.Core.Storage.AppPaths.CacheDir);
+                cache = new MMMM.Core.Cache.MediaCache(root.FullName);
                 server = new MMMM.Core.Server.MediaServer(cache, null);
 
                 using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
@@ -385,6 +443,19 @@ namespace MMMM.Desktop
                     string url = server.GetMediaUrl("0123456789abcdef0123456789abcdef");
                     return url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal);
                 });
+
+                const string fileId = "0123456789abcdef0123456789abcdef";
+                using (var stream = cache.OpenPartialWrite(fileId)) stream.Write(new byte[] { 0, 1, 2, 3, 4 });
+                cache.Commit(fileId, 5);
+                using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, server.GetMediaUrl(fileId));
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(1, 3);
+                request.Headers.Add("Origin", "https://mmmm.local");
+                using var response = await client.SendAsync(request);
+                var bytes = await response.Content.ReadAsByteArrayAsync();
+                Check("локальная перемотка и CORS", () => (int)response.StatusCode == 206 && bytes.Length == 3
+                    && bytes[0] == 1 && bytes[2] == 3 && response.Content.Headers.ContentRange?.Length == 5
+                    && string.Join(",", response.Headers.GetValues("Access-Control-Allow-Origin")) == "https://mmmm.local");
             }
             catch (Exception ex)
             {
@@ -404,6 +475,7 @@ namespace MMMM.Desktop
                         // Остановка при самопроверке не влияет на результат.
                     }
                 }
+                root.Delete(true);
             }
         }
     }

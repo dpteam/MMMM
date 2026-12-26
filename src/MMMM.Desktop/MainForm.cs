@@ -84,6 +84,7 @@ namespace MMMM.Desktop
         }
 
         internal const string WindowTitle = "MMMM — My Mir Mail Music";
+        internal const int RestoreMessage = 0x8000 + 17;
 
         private void RestoreFromTray()
         {
@@ -139,6 +140,11 @@ namespace MMMM.Desktop
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == RestoreMessage)
+            {
+                RestoreFromTray();
+                return;
+            }
             if (_mediaKeys != null && _mediaKeys.HandleMessage(ref m))
                 return;
 
@@ -456,6 +462,10 @@ namespace MMMM.Desktop
                     document.querySelector('[data-action="open-local-playlist"]').click();
                     await wait(() => document.querySelector('.track'));
                     if (!UI.data.localPlaylist.items[0].isCached) throw Error('cache');
+                    document.querySelector('[data-action="remove-local-track"]').click();
+                    document.querySelector('.modal [data-role="ok"]').click();
+                    await wait(() => !UI.data.localPlaylist.loading && !document.querySelector('.track'));
+                    if ((await api.localPlaylistTracks(pl.id)).length) throw Error('remove');
                     await api.localPlaylistDelete(pl.id);
                     api.genreInfo = async () => ({});
                     api.genreTracks = async () => ({items:[t]});
@@ -530,7 +540,7 @@ namespace MMMM.Desktop
                 // имеет права тянуть скрипты и шрифты из интернета. Это не
                 // только безопасность, но и офлайн.
                 string headers = "Content-Type: " + asset.Item2 + "\r\n"
-                               + "Content-Security-Policy: default-src 'self' 'unsafe-inline' data: blob: http://127.0.0.1:*; "
+                               + "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; "
                                + "media-src http://127.0.0.1:*; "
                                + "img-src 'self' data: https: http:; "
                                + "connect-src 'self' http://127.0.0.1:*\r\n";

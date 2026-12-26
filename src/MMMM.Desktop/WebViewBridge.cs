@@ -58,6 +58,7 @@ namespace MMMM.Desktop
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
+            if (!string.Equals(e.Source, WebAssets.RootUrl, StringComparison.OrdinalIgnoreCase)) return;
             string json;
 
             try

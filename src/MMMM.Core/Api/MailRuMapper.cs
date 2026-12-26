@@ -283,13 +283,21 @@ namespace MMMM.Core.Api
 
             if (pl.IsAlbum)
             {
-                JsonElement group = Obj(el, "group");
-                pl.OwnerName = Str(group, "name");
-                pl.OwnerId = Long(group, "id");
-
-                // В части ответов group.name — объект {full}, как owner.name.
+                // У сообщества group может быть другое имя и отрицательный id.
+                JsonElement artist = Obj(el, "artist");
+                pl.OwnerName = Str(artist, "name");
                 if (pl.OwnerName.Length == 0)
-                    pl.OwnerName = Str(Obj(group, "name"), "full");
+                    pl.OwnerName = Str(Obj(artist, "name"), "full");
+                if (pl.OwnerName.Length > 0)
+                    pl.OwnerId = Long(artist, "id");
+
+                if (pl.OwnerName.Length == 0)
+                {
+                    JsonElement group = Obj(el, "group");
+                    pl.OwnerName = Str(group, "name");
+                    if (pl.OwnerName.Length == 0) pl.OwnerName = Str(Obj(group, "name"), "full");
+                    if (pl.OwnerId == 0) pl.OwnerId = Long(group, "id");
+                }
                 if (pl.OwnerName.Length == 0) pl.OwnerName = Str(el, "artistName");
             }
             else
@@ -355,6 +363,8 @@ namespace MMMM.Core.Api
             artist.AvatarUrl = Str(urls, "avatar180");
             artist.AvatarUrlBig = Str(urls, "avatar600");
             if (artist.AvatarUrlBig.Length == 0) artist.AvatarUrlBig = artist.AvatarUrl;
+
+            if (artist.Page.Contains('%')) artist.Page = Uri.UnescapeDataString(artist.Page);
 
             // Иногда обложка лежит в url, а не в urls: имена не совпадают намеренно.
             if (artist.AvatarUrl.Length == 0)
